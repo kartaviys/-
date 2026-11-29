@@ -30,7 +30,7 @@
   }
   const merge = (a, b) => {
     const r = M.clone(a);
-    for (const k of ['def', 'circ', 'obj', 'cross', 'bars', 'rings', 'rl', 'boxes', 'links']) r[k] = [...new Set([...(r[k] || []), ...(b[k] || [])])];
+    for (const k of ['def', 'circ', 'obj', 'cross', 'bars', 'rings', 'rl', 'squareRings', 'boxes', 'links']) r[k] = [...new Set([...(r[k] || []), ...(b[k] || [])])];
     r.arrows = [...(r.arrows || []), ...(b.arrows || [])];
     r.mem = Object.assign({}, r.mem, b.mem);
     r.labels = Object.assign({}, r.labels, b.labels);
@@ -152,7 +152,15 @@
     (spec.s || []).forEach((x) => { const [w, b] = base(x); const ii = idxs(S, w); ii.forEach((i) => (m.mem[i] = { t: 's', b })); link(ii); });
     (spec.p || []).forEach((x) => { const [w, b] = base(x); const ii = idxs(S, w); ii.forEach((i) => (m.mem[i] = { t: 'p', b })); link(ii); });
     for (const k of ['def', 'circ', 'obj']) (spec[k] || []).forEach((w) => { const ii = idxs(S, w); m[k].push(...ii); link(ii); });
-    (spec.rings || []).forEach((w) => { const ii = idxs(S, w); m.rings.push(...ii); ii.slice(1).forEach((i) => m.rl.push(i)); });
+    for (const [phrases, square] of [[spec.rings, false], [spec.squareRings, true]]) {
+      (phrases || []).forEach((w) => {
+        const ii = idxs(S, w);
+        m.rings.push(...ii);
+        m.rl.push(...ii.slice(1));
+        if (square) m.squareRings.push(ii[0]);
+      });
+    }
+    if (spec.arc) m.arc = true;
     (spec.boxes || []).forEach((w) => m.boxes.push(...idxs(S, w)));
     for (const k of ['def2']) (spec[k] || []).forEach((w) => { const ii = idxs(S, w); m[k].push(...ii); link(ii); });
     (spec.x || []).forEach((w) => m.cross.push(...idxs(S, w)));
@@ -193,6 +201,7 @@
     const one = () => {
       const [text, spec, note, title] = list[k++];
       const w = h('<div class="rv ex-card"></div>');
+      if (spec.compact) w.classList.add('compact-example');
       box.appendChild(w);
       if (title) w.appendChild(h(`<div class="demo-title">${title}</div>`));
       const S = P(text);
@@ -205,7 +214,7 @@
   };
 
   /* Вопросы с вариантами: [{q, options, correct, why}] */
-  const choicePh = (items, { title, grid } = {}) => (box, api, done) => {
+  const choicePh = (items, { title, grid, continueOnCorrect = false } = {}) => (box, api, done) => {
     if (title) box.appendChild(h(`<div class="demo-title">${title}</div>`));
     const area = h('<div class="qa"></div>');
     box.appendChild(area);
@@ -221,7 +230,13 @@
         if (+b.dataset.j !== it.correct) { b.classList.add('wrong'); right.classList.add('right'); api.bad([it.why].filter(Boolean), { concise: true }); }
         else { okN++; b.classList.add('right'); api.good(5, 0, b, it.why); }
         const last = i === items.length - 1;
-        api.foot({ label: last ? 'Дальше' : 'Следующий ▸', onClick: () => { api.feedback(null); if (last) { area.innerHTML = `<div class="conclusion">Готово! Верных ответов: ${okN} из ${items.length} ✅</div>`; done(); } else { i++; ask(); } } });
+        if (last && continueOnCorrect && b === right) {
+          api.feedback(null);
+          done();
+          api.mainEl.click();
+          return;
+        }
+        api.foot({ label: last ? 'Дальше' : 'Следующий ▸', onClick: () => { api.feedback(null); if (last) { if (!continueOnCorrect) area.innerHTML = `<div class="conclusion">Готово! Верных ответов: ${okN} из ${items.length} ✅</div>`; done(); } else { i++; ask(); } } });
       }));
     };
     ask();
@@ -363,7 +378,9 @@
     });
     function check() {
       if (!ready()) return;
-      if (answer() === o.answer) {
+      const punctuationCorrect = answer() === o.answer;
+      const wrongReasons = punctuationCorrect && o.acceptReason ? o.nums.filter((n) => !o.acceptReason(n, st[n].r)) : [];
+      if (punctuationCorrect && !wrongReasons.length) {
         lock();
         api.good(tries ? 8 : 15, 0, ansEl, `Ответ <b>${o.answer}</b> — верно! Сверь свои объяснения с разбором.`);
         App.confetti(80);
@@ -371,7 +388,9 @@
         return;
       }
       tries++;
-      api.bad(['Где-то запятая лишняя или пропущена. Проверь причины ещё раз.']);
+      api.bad([punctuationCorrect
+        ? `Проверь объяснение для ${wrongReasons.length === 1 ? 'цифры' : 'цифр'} ${wrongReasons.join(', ')}.`
+        : 'Где-то запятая лишняя или пропущена. Проверь пунктуацию.']);
       upd();
     }
     upd();

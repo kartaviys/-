@@ -240,7 +240,6 @@ const App = (() => {
 
   /* ===== Путь к замку ===== */
   const doneCount = () => EGE.filter((n) => S.done[n]).length;
-  const primary = () => EGE.reduce((a, n) => a + (S.done[n] ? PTS[n] : 0), 0);
 
   function renderMap(v) {
     const dc = doneCount();
@@ -330,10 +329,11 @@ const App = (() => {
       const isCastle = n === 27;
       const cls = ['station', isDone ? 'done' : '', isCur ? 'cur' : '', ready ? 'ready' : 'soon', isCastle ? 'essay' : ''].join(' ');
       const stars = isDone ? '★'.repeat(S.done[n].stars) + '☆'.repeat(3 - S.done[n].stars) : '';
-      const st = h(`<button class="${cls}" style="left:${pt.x}px;top:${pt.y}px" data-n="${n}">
+      const st = h(`<button class="${cls}" style="left:${pt.x}px;top:${pt.y}px" data-n="${n}" data-score-side="${pt.x < W / 2 ? 'right' : 'left'}">
           <span class="st-num">${isCastle ? '✍️' : !isExamTask(n) ? '🏆' : n}</span>
           ${!ready && !isDone ? '<span class="st-lock">🔒</span>' : ''}
           ${isCur ? '<span class="st-avatar">📍</span>' : ''}
+          ${isExamTask(n) ? `<span class="st-pts">${PTS[n]} ${plural(PTS[n])}</span>` : ''}
           <span class="st-label">${isCastle ? '27 · ' : ''}${TASKS[n]}${stars ? `<em>${stars}</em>` : ''}${!isDone && ready && S.prog[n] && LESSONS[n] ? `<em class="st-pct">${Math.round((S.prog[n] / (LESSONS[n].slides.length - 1)) * 100)}%</em>` : ''}</span>
         </button>`);
       st.addEventListener('click', () => openStation(n));
@@ -483,24 +483,22 @@ const App = (() => {
     showStep();
   }
 
-  /* Плашка с баллами: сколько даёт каждое задание и перевод в тестовые баллы */
-  const plural = (n) => (n === 1 ? 'балл' : n > 1 && n < 5 ? 'балла' : 'баллов');
+  /* Баллы за пройденные задания. */
+  const plural = (n) => {
+    if (n % 100 >= 11 && n % 100 <= 14) return 'баллов';
+    const last = n % 10;
+    return last === 1 ? 'балл' : last >= 2 && last <= 4 ? 'балла' : 'баллов';
+  };
   function pointsCard() {
-    const pr = primary(), sec = SCALE[pr];
-    const tile = (n) => `<div class="pt ${S.done[n] ? 'done' : ''} ${n === 27 ? 'essay' : ''}" style="flex-basis:${PTS[n] === 2 ? 56 : 34}px"><b>${n}</b><span>${PTS[n]}</span></div>`;
-    const el = h(`<div class="card pts-card">
-      <div class="pts-top"><div><div class="eyebrow">Баллы ЕГЭ</div><b class="pts-big">${sec}<small> / 100</small></b><div class="muted small">за пройденные задания: ${pr} из 50 первичных</div></div>
-        <button class="btn ghost pts-more">Подробнее</button></div>
-      <div class="pts-split"><div class="ps-test" style="flex:28"><b>Тест · задания 1–26</b><span>28 первичных баллов</span></div><div class="ps-essay" style="flex:22"><b>Сочинение</b><span>22 первичных балла</span></div></div>
-      <div class="pts-more-box hidden">
-        <div class="small muted">Первичные баллы за каждое задание:</div>
-        <div class="pts-grid">${range(1, 27).map(tile).join('')}</div>
-        <div class="small"><b>1 балл</b> — задания 1–7, 9–21, 23–26 · <b>2 балла</b> — задания 8 и 22 · <b>22 балла</b> — сочинение (27)</div>
-        <details><summary>Шкала перевода первичных баллов в тестовые</summary><div class="scale">${SCALE.slice(1).map((x, i) => `<span class="${i + 1 === pr ? 'on' : ''}"><i>${i + 1}</i>${x}</span>`).join('')}</div></details>
-      </div>
+    const testMax = range(1, 26).reduce((sum, n) => sum + PTS[n], 0);
+    const test = range(1, 26).reduce((sum, n) => sum + (S.done[n] ? PTS[n] : 0), 0);
+    const essay = S.done[27] ? PTS[27] : 0;
+    const score = SCALE[test + essay];
+    return h(`<div class="card pts-card">
+      <div class="pts-top"><div><div class="eyebrow">Баллы ЕГЭ</div><b class="pts-big">${score}<small> / 100</small></b><div class="muted small">за пройденные задания</div></div></div>
+      <div class="pts-split"><div class="ps-test" style="flex:28"><b>Тест</b><span>${test} / ${testMax} первичных баллов</span></div>
+      <div class="ps-essay" style="flex:22"><b>Сочинение</b><span>${essay} / ${PTS[27]} первичных баллов</span></div></div>
     </div>`);
-    $('.pts-more', el).addEventListener('click', (e) => { const b = $('.pts-more-box', el); b.classList.toggle('hidden'); e.target.textContent = b.classList.contains('hidden') ? 'Подробнее' : 'Свернуть'; });
-    return el;
   }
 
   /* ===== Движок уроков ===== */
