@@ -420,48 +420,114 @@ object AgentEngine {
     }
 
     /** LinkedIn-агент: поиск (Easy Apply) → вакансия → письмо → шаги Easy Apply. Отдельные лимиты и паузы. */
-    private suspend fun runLinkedIn(ctx: Context, a: BrowserAgent, llm: Llm): String {
-        val db = Db(ctx)
+    private suspend fun runLinkedIn(ctx: Context, a: BrowserAgent, llm: Llm): String = Db(ctx).use { db ->
         val limit = Prefs.int(ctx, "linkedin_limit").coerceAtLeast(1)
         val dailyCap = Prefs.int(ctx, "linkedin_daily_limit").coerceAtLeast(1)
         val exclude = Prefs.list(ctx, "title_exclude")
         val include = Prefs.list(ctx, "title_include")
         var done = 0
+        var stopReason = ""
+        val handled = mutableSetOf<String>()
         RunLog.add(ctx, "LinkedIn-агент: старт, лимит $limit (в сутки $dailyCap)")
         fun capReached(): Boolean {
-            if (done >= limit) return true
-            if (db.appliedTodayIn("linkedin_agent") >= dailyCap) { RunLog.add(ctx, "LinkedIn: дневной лимит ($dailyCap) достигнут"); return true }
+            if (done >= limit || stopReason.isNotBlank()) return true
+            if (db.appliedTodayIn("linkedin_agent") + db.linkedinPendingToday() >= dailyCap) {
+                stopReason = "Дневной лимит LinkedIn ($dailyCap) достигнут."
+                return true
+            }
             return false
         }
-        if (!a.liEnsureLogin()) { RunLog.add(ctx, "LinkedIn: вход не выполнен"); return "LinkedIn: вход не выполнен" }
+        if (!a.liEnsureLogin()) {
+            val message = "LinkedIn: не удалось проверить вход. Откройте LinkedIn в приложении и проверьте аккаунт."
+            RunLog.add(ctx, message)
+            status.value = message
+            return@use message
+        }
         val maxPages = Prefs.int(ctx, "linkedin_pages").coerceIn(1, 40)
 
-        suspend fun applyAll(list: List<BrowserAgent.HhVacancy>, label: String, requireEasy: Boolean) {
-            list.filter { it.applied }.forEach { db.markAppliedElsewhere("li:${it.id}", it.title, "https://www.linkedin.com/jobs/view/${it.id}/", "linkedin_agent") }
-            val fresh = list.filter { !it.applied && Text.titleOk(it.title, include, exclude) && !db.seen("li:${it.id}") }
-            Timing.listing(ctx, "linkedin_agent", list.filter { !it.applied && !db.seen("li:${it.id}") }.map { it.id to (it in fresh) })
+        fun alreadySent(v: BrowserAgent.HhVacancy, url: String) {
+            val id = "li:${v.id}"
+            if (db.status(id) == "needs_review") db.setStatus(id, "applied")
+            else db.markAppliedElsewhere(id, v.title, url, "linkedin_agent")
+        }
+
+        suspend fun applyAll(list: List<BrowserAgent.HhVacancy>, label: String) {
+            list.filter { it.applied }.forEach { alreadySent(it, "https://www.linkedin.com/jobs/view/${it.id}/") }
+            val unseen = list.filter { !it.applied && it.id !in handled && !db.seen("li:${it.id}") }
+            val fresh = unseen.filter { Text.titleOk(it.title, include, exclude) }
+            Timing.listing(ctx, "linkedin_agent", unseen.map { it.id to (it in fresh) })
             RunLog.add(ctx, "LinkedIn $label: вакансий ${list.size}, новых ${fresh.size}")
             for (v in fresh) {
                 coroutineContext.ensureActive()
                 if (capReached()) return
+                if (!handled.add(v.id)) continue
                 val id = "li:${v.id}"
                 val url = "https://www.linkedin.com/jobs/view/${v.id}/"
                 Timing.begin(ctx, "linkedin_agent")
                 status.value = "LinkedIn: «${v.title}» (откликов $done из $limit)"
-                val (company, desc, applied) = a.liOpen(v.id)
-                if (applied) { db.markAppliedElsewhere(id, v.title, url, "linkedin_agent"); continue }
-                if (Text.isCvHeavy(desc)) { db.record(id, v.title, company, url, "", "", "skipped", "linkedin_agent", error = "computer vision"); continue }
-                if (!fits(ctx, llm, db, id, v.title, company, url, desc, "linkedin_agent")) continue
-                val lang = Text.detectLanguage("${v.title} $desc").also { resumeLang = it }
-                status.value = "LinkedIn: пишу письмо — «${v.title}»"
-                val letter = try { letterFor(ctx, llm, v.title, company, desc, lang) } catch (e: StopSessionException) { throw e } catch (e: Exception) {
-                    RunLog.add(ctx, "  ! письмо не сгенерировано: ${e.message}"); continue
+                val job = a.liOpen(v.id)
+                if (job == null) {
+                    RunLog.add(ctx, "LinkedIn: не удалось прочитать вакансию «${v.title}»")
+                    Timing.end(ctx, false)
+                    continue
                 }
-                val outcome = a.liApply(AgentGoal(v.title, company, letter, lang), needConfirm(ctx, "linkedin"), requireEasy)
-                val st = if (outcome == Outcome.FAILED && requireEasy) "skipped" else statusOf(outcome)
-                db.record(id, v.title, company, url, url, lang, st, "linkedin_agent", letter)
+                when (job.state) {
+                    "applied" -> {
+                        alreadySent(v, url)
+                        Timing.end(ctx, false)
+                        continue
+                    }
+                    "external" -> {
+                        RunLog.add(ctx, "LinkedIn: «${v.title}» — отклик на внешнем сайте")
+                        Timing.end(ctx, false)
+                        continue
+                    }
+                }
+                val title = job.title.ifBlank { v.title }
+                val company = job.company
+                val desc = job.description
+                if (Text.isCvHeavy(desc)) {
+                    db.record(id, title, company, url, "", "", "skipped", "linkedin_agent", error = "computer vision")
+                    Timing.end(ctx, false)
+                    continue
+                }
+                if (!Text.titleOk(title, include, exclude) || !fits(ctx, llm, db, id, title, company, url, desc, "linkedin_agent")) {
+                    Timing.end(ctx, false)
+                    continue
+                }
+                val lang = Text.detectLanguage("$title $desc").also { resumeLang = it }
+                status.value = "LinkedIn: пишу письмо — «$title»"
+                val letter = try { letterFor(ctx, llm, title, company, desc, lang) } catch (e: StopSessionException) { throw e } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                    RunLog.add(ctx, "  ! письмо не сгенерировано: ${e.message}")
+                    Timing.end(ctx, false)
+                    continue
+                }
+                val outcome = a.liApply(v.id, AgentGoal(title, company, letter, lang), needConfirm(ctx, "linkedin")) {
+                    db.record(id, title, company, url, url, lang, "needs_review", "linkedin_agent", letter)
+                }
+                if (outcome == BrowserAgent.LiApply.ALREADY) {
+                    alreadySent(v, url)
+                    Timing.end(ctx, false)
+                    continue
+                }
+                if (outcome == BrowserAgent.LiApply.LIMIT) {
+                    stopReason = "LinkedIn сообщил о лимите Easy Apply."
+                    Timing.end(ctx, false)
+                    return
+                }
+                val st = when (outcome) {
+                    BrowserAgent.LiApply.SENT -> "applied"
+                    BrowserAgent.LiApply.PENDING -> "needs_review"
+                    BrowserAgent.LiApply.SKIPPED -> "manual"
+                    else -> "failed"
+                }
+                db.record(id, title, company, url, url, lang, st, "linkedin_agent", letter)
                 val ms = Timing.end(ctx, st == "applied")
-                RunLog.add(ctx, "• [LinkedIn] [$lang] ${v.title} — $company → ${Db.STATUS_RU[st]} (${Timing.dur(ms)})")
+                RunLog.add(ctx, "• [LinkedIn] [$lang] $title — $company → ${Db.STATUS_RU[st]} (${Timing.dur(ms)})")
+                if (outcome == BrowserAgent.LiApply.PENDING) {
+                    stopReason = "LinkedIn не подтвердил отправку. Проверьте последнюю вакансию в журнале."
+                    return
+                }
                 if (st == "applied") { done++; pause(ctx, linkedin = true) }
             }
         }
@@ -475,7 +541,7 @@ object AgentEngine {
             if (list.isEmpty()) break
             // Страница не принесла ничего нового (сайт повторяет последнюю) — дальше не листаем
             if (list.count { pageSeen.add(it.id) } == 0) break
-            applyAll(list, "рекомендации, стр. ${page + 1}", requireEasy = true)
+            applyAll(list, "рекомендации, стр. ${page + 1}")
         }
         // 2. Ваши запросы (поиск только Easy Apply), все страницы
         queries@ for (query in Prefs.list(ctx, "linkedin_queries", Regex("\n"))) {
@@ -483,17 +549,21 @@ object AgentEngine {
             for (page in 0 until maxPages) {
                 coroutineContext.ensureActive()
                 if (capReached()) break@queries
-                val list = a.liSearchPage(query, page) ?: break@queries
+                val list = a.liSearchPage(query, page)
+                if (list == null) {
+                    stopReason = "Не удалось открыть поиск LinkedIn. Проверьте вход и соединение."
+                    break@queries
+                }
                 if (list.isEmpty()) break
                 // Страница не принесла ничего нового (сайт повторяет последнюю) — дальше не листаем
                 if (list.count { pageSeen.add(it.id) } == 0) break
-                applyAll(list, "«$query», стр. ${page + 1}", requireEasy = false)
+                applyAll(list, "«$query», стр. ${page + 1}")
             }
         }
-        val summary = "LinkedIn-агент закончил: откликов $done."
+        val summary = "LinkedIn: подтверждено откликов $done." + if (stopReason.isNotBlank()) " $stopReason" else ""
         RunLog.add(ctx, summary)
         status.value = "$summary Подробности — в «Журнале»."
-        return summary
+        summary
     }
 
     private suspend fun runSession(ctx: Context, a: BrowserAgent, llm: Llm): String {

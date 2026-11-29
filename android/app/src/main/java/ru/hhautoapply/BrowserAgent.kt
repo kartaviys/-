@@ -382,12 +382,20 @@ class BrowserAgent(
 
     suspend fun liEnsureLogin(): Boolean {
         if (!open("https://www.linkedin.com/feed/")) return false
-        val url = currentUrl()
-        if (url.contains("/login") || url.contains("authwall") || url.contains("/signup") || url.contains("uas/")) {
+        if (liSession() == "login") {
             if (!human("Войдите в LinkedIn в этом окне (email и пароль), затем нажмите «Готово»")) return false
             if (!open("https://www.linkedin.com/feed/")) return false
         }
-        return true
+        return liSession() == "signed-in"
+    }
+
+    private suspend fun liSession(): String {
+        repeat(5) {
+            val state = call("window.__ag.liSession()")
+            if (state == "signed-in" || state == "login") return state
+            delay(800)
+        }
+        return "unavailable"
     }
 
     fun liSearchUrl(query: String, page: Int): String = Uri.parse("https://www.linkedin.com/jobs/search/").buildUpon()
@@ -405,36 +413,134 @@ class BrowserAgent(
 
     suspend fun liSearchPage(query: String, page: Int): List<HhVacancy>? {
         status("LinkedIn: ищу «${query.take(40)}», стр. ${page + 1}")
-        if (!open(liSearchUrl(query, page))) return null
-        // Список подгружается по мере прокрутки — немного прокручиваем
-        repeat(3) { call("window.__ag.scroll('down')"); delay(900) }
-        val arr = try { JSONArray(call("window.__ag.liLinks()")) } catch (_: Exception) { JSONArray() }
-        return (0 until arr.length()).map { arr.getJSONObject(it) }.map { HhVacancy(it.getString("id"), it.getString("title"), it.optBoolean("applied")) }
+        return liListing(liSearchUrl(query, page))
     }
 
     /** Вакансии, которые LinkedIn рекомендует вам («Recommended for you»). */
     suspend fun liRecommendedPage(page: Int): List<HhVacancy>? {
         status("LinkedIn: рекомендованные вакансии, стр. ${page + 1}")
         val url = "https://www.linkedin.com/jobs/collections/recommended/" + if (page > 0) "?start=${page * 24}" else ""
-        if (!open(url)) return null
-        repeat(3) { call("window.__ag.scroll('down')"); delay(900) }
-        val arr = try { JSONArray(call("window.__ag.liLinks()")) } catch (_: Exception) { JSONArray() }
-        return (0 until arr.length()).map { arr.getJSONObject(it) }.map { HhVacancy(it.getString("id"), it.getString("title"), it.optBoolean("applied")) }
+        return liListing(url)
     }
 
-    /** Открывает вакансию: (компания, описание, уже откликались?). */
-    suspend fun liOpen(id: String): Triple<String, String, Boolean> {
-        if (!open("https://www.linkedin.com/jobs/view/$id/")) return Triple("", "", true)
-        val company = call("window.__ag.textOf('.job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name, .topcard__org-name-link')")
-        val desc = call("window.__ag.textOf('#job-details, .jobs-description__content, .description__text')").ifBlank { call("window.__ag.bodyText()") }
-        return Triple(company, desc, call("window.__ag.liApplied()") == "true")
+    private suspend fun liListing(url: String): List<HhVacancy>? {
+        if (!open(url) || liSession() != "signed-in") return null
+        val vacancies = linkedMapOf<String, HhVacancy>()
+        repeat(5) { step ->
+            val raw = call("window.__ag.liLinks()")
+            val items = try { JSONArray(raw) } catch (_: org.json.JSONException) { return null }
+            for (i in 0 until items.length()) {
+                val item = items.optJSONObject(i) ?: continue
+                val id = item.optString("id")
+                val title = item.optString("title")
+                if (id.isBlank() || title.isBlank()) continue
+                if (id !in vacancies || item.optBoolean("applied")) vacancies[id] = HhVacancy(id, title, item.optBoolean("applied"))
+            }
+            if (step < 4) { call("window.__ag.liScrollResults()"); delay(900) }
+        }
+        return vacancies.values.toList()
     }
 
-    /** Easy Apply: нажимаем кнопку, дальше шаги формы проходит универсальный агент. */
-    suspend fun liApply(g: AgentGoal, confirmSubmit: Boolean, requireEasyApply: Boolean = false): Outcome {
-        if (call("window.__ag.liEasyApply()") == "ok") delay(2500)
-        else if (requireEasyApply) return Outcome.FAILED // нет Easy Apply (отклик на сайте компании) — пропускаем
-        return runGoal(g, confirmSubmit)
+    data class LiJob(val state: String, val title: String, val company: String, val description: String)
+    enum class LiApply { SENT, ALREADY, SKIPPED, FAILED, PENDING, LIMIT }
+
+    suspend fun liOpen(id: String): LiJob? {
+        if (!open("https://www.linkedin.com/jobs/view/$id/") || liSession() != "signed-in") return null
+        repeat(5) {
+            val raw = call("window.__ag.liJob(${q(id)})")
+            val job = try { JSONObject(raw) } catch (_: org.json.JSONException) { return null }
+            if (job.optString("state") in setOf("applied", "easy", "external")) {
+                return LiJob(job.getString("state"), job.optString("title"), job.optString("company"), job.optString("description"))
+            }
+            delay(850)
+        }
+        return null
+    }
+
+    suspend fun liApply(id: String, g: AgentGoal, confirmSubmit: Boolean, rememberPending: () -> Unit): LiApply {
+        val job = q(id)
+        suspend fun state() = call("window.__ag.liApplyState($job)")
+        suspend fun verify(): LiApply {
+            repeat(10) {
+                if (state() == "sent") return LiApply.SENT
+                delay(850)
+            }
+            return LiApply.PENDING
+        }
+        suspend fun manual(reason: String): LiApply {
+            rememberPending()
+            human("LinkedIn: $reason Проверьте форму вакансии «${g.title}». После проверки нажмите «Готово».")
+            return verify()
+        }
+        when (state()) {
+            "sent" -> return LiApply.ALREADY
+            "limit" -> return LiApply.LIMIT
+        }
+        if (call("window.__ag.liEasyApply($job)") != "ok") return LiApply.FAILED
+        var ready = false
+        for (retry in 1..8) {
+            when (state()) {
+                "form" -> { ready = true; break }
+                "sent" -> return LiApply.ALREADY
+                "limit" -> return LiApply.LIMIT
+            }
+            delay(850)
+        }
+        if (!ready) return LiApply.FAILED
+        val history = mutableListOf<String>()
+        var lastAction = ""
+        var repeated = 0
+        val resumeTitle = Prefs.get(ctx, if (g.language == "en") "en_title" else "ru_title")
+        val instructions = """
+            Заполни только открытое окно Easy Apply вакансии. Верни JSON с action (click, type, select,
+            scroll, wait, human), id элемента, text и кратким why. Используй только предоставленные факты.
+            Не угадывай ответы, валюту, разрешение на работу или согласия. Если данных не хватает, выбери human.
+            Если есть выбор резюме, используй «$resumeTitle». Для загрузки резюме нажми его input type=file.
+            Для письма используй type с text "{{LETTER}}". Пройдя все обязательные поля, выбери Review.
+            На проверенном последнем шаге выбери Submit application. Нажимай только элементы формы.
+            Поля с пометкой «заполнено» уже содержат данные, сохраняй их при отсутствии причины менять.
+        """.trimIndent()
+        for (step in 1..maxSteps) {
+            when (state()) {
+                "sent" -> return LiApply.SENT
+                "limit" -> return LiApply.LIMIT
+                "form" -> Unit
+                else -> return LiApply.FAILED
+            }
+            val raw = call("window.__ag.liSnapshot($job)")
+            val snap = try { JSONObject(raw) } catch (_: org.json.JSONException) { return LiApply.FAILED }
+            val decision = withContext(Dispatchers.IO) { llm().completeJson(instructions, userPrompt(g, snap, history), 1200) }
+            val action = decision.optString("action")
+            val id = decision.optString("id")
+            val why = decision.optString("why")
+            val chosen = element(snap, id)
+            val label = describe(chosen)
+            val value = decision.optString("text").replace("{{LETTER}}", g.letter)
+            val key = "$action|$id|$value"
+            repeated = if (key == lastAction) repeated + 1 else 0
+            lastAction = key
+            if (repeated >= 2 || action == "human" || action == "done") return manual("Нужна проверка полей.")
+            if (action !in setOf("click", "type", "select", "scroll", "wait")) return manual("Нужна проверка шага.")
+            if (action in setOf("click", "type", "select") && (chosen == null ||
+                    Text.forbidden.containsMatchIn(label + " " + chosen.optString("name")))) {
+                return manual("Проверьте выбранное поле.")
+            }
+            status("LinkedIn: шаг $step — $label")
+            val result = if (action == "wait") "ok"
+            else call("window.__ag.liFormAction($job, ${q(id)}, ${q(action)}, ${q(value)})")
+            when (result) {
+                "submit" -> {
+                    if (confirmSubmit && !confirm("Отправить отклик на «${g.title}» в LinkedIn?")) return LiApply.SKIPPED
+                    rememberPending()
+                    call("window.__ag.liFormAction($job, ${q(id)}, 'submit', '')")
+                    return verify()
+                }
+                "manual" -> return manual("Нужна проверка шага.")
+            }
+            history.add("$step. $action $label → $result ($why)")
+            delay(1100)
+        }
+        return manual("Проверьте и завершите оставшиеся шаги.")
     }
 
     // ---------- Хабр Карьера ----------
