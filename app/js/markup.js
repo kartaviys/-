@@ -10,7 +10,7 @@ const Markup = (() => {
   const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const norm = (w) => w.toLowerCase().replace(/ё/g, 'е');
   const clone = (o) => JSON.parse(JSON.stringify(o));
-  const emptyMarks = () => ({ mem: {}, def: [], circ: [], obj: [], cross: [], bars: [], arrows: [], labels: {}, phraseLabels: {}, lspan: {}, rings: [], rl: [], commas: [], gm: {}, boxes: [], links: [] });
+  const emptyMarks = () => ({ mem: {}, def: [], circ: [], obj: [], cross: [], bars: [], arrows: [], labels: {}, phraseLabels: {}, lspan: {}, rings: [], rl: [], squareRings: [], common: {}, commas: [], gm: {}, boxes: [], links: [] });
   // Вопросы для подписи над стрелкой
   const QUESTIONS = ['какой?', 'какая?', 'какое?', 'какие?', 'что делая?', 'что сделав?', 'как?', 'где?', 'когда?', 'куда?', 'почему?', 'вопреки чему?', 'что?', 'чего?'];
   const normMarks = (m) => Object.assign(emptyMarks(), m ? clone(m) : {});
@@ -62,6 +62,8 @@ const Markup = (() => {
       this.readOnly = !!opts.readOnly;
       this.autoCross = !!opts.autoCross;
       this.spanRings = !!opts.spanRings;
+      this.squareRingStarts = opts.squareRingStarts || [];
+      this.separateBases = opts.separateBases || [];
       this.romanBases = !!opts.romanBases;
       this.marks = normMarks(opts.marks);
       this.labelSet = opts.labels || LABELS;
@@ -123,7 +125,7 @@ const Markup = (() => {
           const t = document.createElement('span');
           t.className = 'tok';
           t.dataset.w = it.wi;
-          t.innerHTML = (it.pre ? `<span class="p">${esc(it.pre)}</span>` : '') +
+          t.innerHTML = (it.pre ? `<span class="p">${esc(it.pre)}</span>` : '') + `<b class="lead-bracket"></b>` +
             `<span class="w"><span class="lbl"></span>${esc(it.text)}<span class="lines"></span></span>` +
             `<b class="bar-in"></b><b class="trail-bracket"></b>` + (it.punct ? `<span class="p">${esc(it.punct)}</span>` : '');
           if (it.punct) t.classList.add('has-p');
@@ -190,7 +192,7 @@ const Markup = (() => {
           if (line) lb = m.labels[wi] = 'o:' + (line.t || line.k);
           else { delete m.labels[wi]; lb = ''; }
         }
-        const phrase = m.phraseLabels[wi] || '';
+        const phrase = [m.phraseLabels[wi], m.common[wi]].filter(Boolean).join(' · ');
         t.querySelector('.lbl').innerHTML = (lb.startsWith('o:') ? `<span class="oc oc-${esc(lb.slice(2))}"></span>` : esc(lb)) +
           (phrase ? `<span class="phrase-label">${esc(phrase)}</span>` : '');
         t.classList.toggle('has-lbl', !!lb || !!phrase);
@@ -198,6 +200,7 @@ const Markup = (() => {
         t.classList.toggle('roman-label', /^(?:I{1,3}|IV|VI?)$/.test(lb));
         const trailing = t.querySelector('.trail-bracket');
         if (trailing) trailing.textContent = '';
+        t.querySelector('.lead-bracket').textContent = '';
         t.classList.toggle('pending', this.pending === wi);
       }
       const marked = new Set([...m.def, ...m.circ]);
@@ -213,32 +216,36 @@ const Markup = (() => {
           else if (this.wordEls[k - 1].classList.contains('has-p')) { this.wordEls[k - 1].classList.add('bar-end'); inGap = false; }
         }
         g.classList.toggle('on', inGap);
-        let ch = m.gm[k] || '';
+        const ch = m.gm[k] || '';
+        const closing = [...ch].filter((c) => '])}'.includes(c)).join('');
+        const opening = [...ch].filter((c) => '[({'.includes(c)).join('');
         const trailing = this.wordEls[k - 1]?.querySelector('.trail-bracket');
-        if (trailing && ch && !ch.includes('][') &&
-            (this.wordEls[k - 1].classList.contains('has-p') || g.previousElementSibling?.classList.contains('dig'))) {
-          const closing = ch.match(/^[\]})]+/)?.[0] || '';
-          trailing.textContent = closing;
-          ch = ch.slice(closing.length);
-        }
-        g.classList.toggle('has-comma', m.commas.includes(k));
-        g.querySelector('.entered-comma').textContent = m.commas.includes(k) ? ',' : '';
-        const brackets = g.querySelector('.gch');
-        brackets.textContent = ch;
-        brackets.classList.toggle('joint', ch === '][');
+        const leading = this.wordEls[k]?.querySelector('.lead-bracket');
+        if (trailing) trailing.textContent = closing;
+        if (leading) leading.textContent = opening;
+        const hasComma = m.commas.includes(k);
+        g.classList.toggle('has-comma', hasComma);
+        const comma = g.querySelector('.entered-comma');
+        comma.textContent = hasComma ? ',' : '';
+        comma.classList.toggle('after-bracket', !!closing);
+        g.querySelector('.gch').textContent = (trailing ? '' : closing) + (leading ? '' : opening);
         g.classList.toggle('brk', !!ch);
-        g.style.width = ch ? (0.5 * ch.length + 0.4) + 'em' : '';
         let joined = null;
         if (k > 0 && k < n && !m.commas.includes(k)) {
           const a = this.lineAt(k - 1), b = this.lineAt(k);
           if (a && b && a.k === b.k && a.t === b.t && a.b === b.b &&
-              (!this.useLinks || m.links.includes(k) || (this.editLinks && a.k === 'mem'))) joined = a;
+              (!this.useLinks || m.links.includes(k) || (this.editLinks && a.k === 'mem' && !this.separateBases.includes(k)))) joined = a;
         }
         g.querySelector('.lines').innerHTML = this.lineHtml(joined);
       }
       // кружок вокруг нескольких слов («не только», «но и») рисуется одним овалом
       const rg = this.ringGroups();
-      for (let wi = 0; wi < n; wi++) this.wordEls[wi].classList.toggle('ringg', rg.some((g) => g.length > 1 && g.includes(wi)));
+      for (let wi = 0; wi < n; wi++) {
+        const group = rg.find((g) => g[0] === wi);
+        const squared = group && (m.squareRings.includes(wi) || this.squareRingStarts.includes(wi));
+        this.wordEls[wi].classList.toggle('ring-square', !!squared && group.length === 1);
+        this.wordEls[wi].classList.toggle('ringg', rg.some((g) => g.length > 1 && g.includes(wi)));
+      }
       this.el.classList.toggle('has-arrows', m.arrows.length > 0);
       this.alignPatterns();
       this.drawArrows();
@@ -254,7 +261,7 @@ const Markup = (() => {
     alignPatterns() {
       const sr = this.sentEl.getBoundingClientRect();
       if (!sr.width) return;
-      this.sentEl.querySelectorAll('.ln.l-def, .ln.l-circ').forEach((el) => {
+      this.sentEl.querySelectorAll('.ln.l-def, .ln.l-circ, .ln.l-obj').forEach((el) => {
         el.style.backgroundPositionX = `${-(el.getBoundingClientRect().left - sr.left)}px`;
       });
     }
@@ -266,6 +273,9 @@ const Markup = (() => {
       // от главного (определяемого) слова — фиолетовые стрелки, к зависимым словам — оранжевые
       const mk = (id, c) => `<marker id="${id}" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5.5" markerHeight="5.5" markerUnits="strokeWidth" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ah" style="fill:${c};stroke:none"/></marker>`;
       let h = `<defs>${mk(aid, '#7c3aed')}${mk(aid + 'd', '#ea580c')}</defs>`;
+      const incoming = new Map();
+      for (const [, to] of this.marks.arrows) incoming.set(to, (incoming.get(to) || 0) + 1);
+      const headed = new Set();
       for (const [a, b, label] of this.marks.arrows) {
         const ea = this.wordEls[a], eb = this.wordEls[b];
         if (!ea || !eb) continue;
@@ -280,18 +290,25 @@ const Markup = (() => {
         const x2 = rb.left + rb.width / 2 - br.left;
         const y2 = rb.top - br.top - fs * 1.15;
         let mx, my;
+        const shared = incoming.get(b) > 1;
+        const marker = headed.has(b) ? '' : ` marker-end="url(#${mid})"`;
+        headed.add(b);
         const f = (n) => n.toFixed(1);
-        if (Math.abs(y1 - y2) < 24) {
+        if (shared || this.marks.arc) {
+          const apex = Math.min(y1, y2) - (this.marks.arc ? 23 : 16);
+          h += `<path d="M${f(x1)},${f(y1)} C${f(x1)},${f(apex)} ${f(x2)},${f(apex)} ${f(x2)},${f(y2)}"${marker}${cls}/>`;
+          mx = (x1 + x2) / 2; my = (y1 + y2 + 6 * apex) / 8;
+        } else if (Math.abs(y1 - y2) < 24) {
           // одна строка — дуга над словами
           const lift = 10 + Math.min(8, Math.abs(x2 - x1) * 0.05);
           const cy = Math.max(2, Math.min(y1, y2) - lift);
-          h += `<path d="M${f(x1)},${f(y1)} Q${f((x1 + x2) / 2)},${f(cy)} ${f(x2)},${f(y2)}" marker-end="url(#${mid})"${cls}/>`;
+          h += `<path d="M${f(x1)},${f(y1)} Q${f((x1 + x2) / 2)},${f(cy)} ${f(x2)},${f(y2)}"${marker}${cls}/>`;
           mx = (x1 + (x1 + x2) + x2) / 4; my = (y1 + 2 * cy + y2) / 4;
         } else {
           // разные строки — S-образная кривая, входящая в слово сверху
           // разные строки — заходим в слово сверху, вопрос пишем над концом стрелки
           const top = Math.min(y1, y2) - 16;
-          h += `<path d="M${f(x1)},${f(y1)} C${f(x1)},${f(top)} ${f(x2)},${f(top)} ${f(x2)},${f(y2)}" marker-end="url(#${mid})"${cls}/>`;
+          h += `<path d="M${f(x1)},${f(y1)} C${f(x1)},${f(top)} ${f(x2)},${f(top)} ${f(x2)},${f(y2)}"${marker}${cls}/>`;
           mx = x2; my = y2 - 12;
         }
         if (label) h += `<text x="${f(mx)}" y="${f(my - 4)}" text-anchor="middle" class="arr-q${dep ? ' dep' : ''}">${esc(label)}</text>`;
@@ -301,8 +318,9 @@ const Markup = (() => {
         if (g.length < 2) continue;
         const a = this.wordEls[g[0]].querySelector('.w').getBoundingClientRect(), b = this.wordEls[g[g.length - 1]].querySelector('.w').getBoundingClientRect();
         if (Math.abs(a.top - b.top) > 10) continue;
-        const x = a.left - br.left - .75, y = a.top - br.top - 4, w = b.right - a.left + 1.5, hh = a.height + 8;
-        h += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${hh.toFixed(1)}" rx="6" class="ring-oval"/>`;
+        const squared = this.marks.squareRings.includes(g[0]) || this.squareRingStarts.includes(g[0]);
+        const x = a.left - br.left - .75, y = a.top - br.top - 3, w = b.right - a.left + 1.5, hh = a.height + 2;
+        h += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${hh.toFixed(1)}" rx="${squared ? 4 : 8}" class="ring-oval${squared ? ' square' : ''}"/>`;
       }
       this.svg.innerHTML = h;
       // подпись над оборотом из нескольких слов — по центру оборота
@@ -372,11 +390,17 @@ const Markup = (() => {
         const tok = e.target.closest('.tok');
         const gap = e.target.closest('.gap');
         if (this.tool === 'comma') {
-          if (gap && +gap.dataset.g > 0 && +gap.dataset.g < this.sent.words.length) {
+          const side = e.target.closest('.lead-bracket') ? 0 : e.target.closest('.trail-bracket') ? 1 : null;
+          const k = gap ? +gap.dataset.g : tok && side !== null ? +tok.dataset.w + side : null;
+          if (k > 0 && k < this.sent.words.length) {
             this.snap();
-            toggle(this.marks.commas, +gap.dataset.g);
+            toggle(this.marks.commas, k);
             this.changed();
           }
+          return;
+        }
+        if (this.tool === 'common') {
+          if (tok) this.openMenu(+tok.dataset.w, ['Общий член', 'Общее вводное слово', 'Общий знак ?', 'Общий знак !', 'Общее придаточное'], this.marks.common);
           return;
         }
         if (this.tool === 'hom') {
@@ -490,9 +514,8 @@ const Markup = (() => {
     }
 
     /* Меню подписей над словом */
-    openMenu(wi, labels = this.labelSet) {
+    openMenu(wi, labels = this.labelSet, markings = this.editLinks ? this.marks.phraseLabels : this.marks.labels) {
       this.closeMenu();
-      const markings = this.editLinks ? this.marks.phraseLabels : this.marks.labels;
       const t = this.wordEls[wi], br = this.el.getBoundingClientRect(), r = t.getBoundingClientRect();
       const menu = document.createElement('div');
       menu.className = 'lbl-menu';
@@ -546,7 +569,7 @@ const Markup = (() => {
       const g = this.gapEls[k], br = this.el.getBoundingClientRect(), r = g.getBoundingClientRect();
       const menu = document.createElement('div');
       menu.className = 'lbl-menu gap-menu';
-      menu.innerHTML = ['[', ']', '(', ')', '{', '}'].map((c) => `<button data-c="${c}">${c}</button>`).join('') + (this.marks.gm[k] ? '<button data-c="" class="del">✕</button>' : '');
+      menu.innerHTML = ['[', ']', '][', '(', ')', '{', '}'].map((c) => `<button data-c="${c}">${c}</button>`).join('') + (this.marks.gm[k] ? '<button data-c="" class="del">✕</button>' : '');
       menu.style.top = r.bottom - br.top + 4 + 'px';
       menu.style.left = Math.max(0, Math.min(br.width - 230, r.left - br.left - 40)) + 'px';
       menu.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -554,7 +577,10 @@ const Markup = (() => {
         const b = e.target.closest('button');
         if (!b) return;
         this.snap();
-        if (b.dataset.c) this.marks.gm[k] = b.dataset.c; else delete this.marks.gm[k];
+        const char = b.dataset.c, current = this.marks.gm[k] || '';
+        if (!char) delete this.marks.gm[k];
+        else if ((char === '[' && current === ']') || (char === ']' && current === '[')) this.marks.gm[k] = '][';
+        else this.marks.gm[k] = char;
         this.closeMenu(); this.changed(); this.onTap('mark');
       });
       this.el.appendChild(menu);
@@ -592,6 +618,7 @@ const Markup = (() => {
     box: { label: 'В квадрат', glyph: '<b class="g-box">то</b>' },
     bar: { label: 'Граница', glyph: '<b class="g-bar">|</b>' },
     comma: { label: 'Запятая', glyph: '<b class="g-lbl">,</b>' },
+    common: { label: 'Общий элемент', glyph: '<b class="g-lbl">общ.</b>' },
     hom: { label: 'Однородный член', glyph: '<b class="g-lbl">○</b>' },
     erase: { label: 'Ластик', glyph: '<b class="g-er">⌫</b>' },
   };
