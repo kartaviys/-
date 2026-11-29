@@ -324,6 +324,7 @@ class MainActivity : ComponentActivity() {
             val filters = listOf<Pair<String, (Application) -> Boolean>>(
                 "Все" to { _ -> true },
                 "Отправленные" to { a -> a.status == "applied" },
+                "Проверить LinkedIn" to { a -> a.status == "needs_review" },
                 "Пробные (письма без отправки)" to { a -> a.status == "dry_run" },
                 "Ждут анкету" to { a -> a.status == "needs_browser" },
                 "Сохранённые ODS" to { a -> a.status == "saved" },

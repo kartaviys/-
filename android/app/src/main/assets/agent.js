@@ -48,18 +48,72 @@ window.__ag = (function () {
     e.dispatchEvent(new Event('change', { bubbles: true }));
     e.dispatchEvent(new Event('blur', { bubbles: true }));
   };
+  const liHost = url => url.protocol === 'https:' && /^(?:www\.)?linkedin\.com$/i.test(url.hostname);
+  const liJobKey = value => {
+    const match = (value || '').match(/^(?:urn:li:(?:fsd_)?jobPosting:)?(\d{6,})$/);
+    return match ? match[1] : '';
+  };
+  const liViewId = url => {
+    if (!liHost(url)) return '';
+    const match = url.pathname.match(/^\/jobs\/view\/(?:[^/]+-)?(\d{6,})\/?$/);
+    return match ? match[1] : '';
+  };
+  const liCurrentId = () => liViewId(location) || (liHost(location) && /^\/jobs\/(?:search|collections|view)\//.test(location.pathname)
+    ? new URLSearchParams(location.search).get('currentJobId') || '' : '');
+  const liFirst = (root, selector) => [...root.querySelectorAll(selector)].find(vis);
+  const liLabel = element => [element.getAttribute('aria-label'), element.innerText, element.value].map(clean).filter(Boolean);
+  const liMatches = (element, pattern) => liLabel(element).some(text => pattern.test(text));
+  const liAppliedText = /^(?:applied(?: on .+| just now| \d+\s+.+)?|already applied|you applied(?: on .+)?|application submitted|вы (?:уже )?откликнулись(?: на эту вакансию)?|(?:отклик|заявка) отправлен[а]?)\.?$/i;
+  const liEasyText = /^(?:easy apply|(?:простая|упрощ[её]нная) подача(?: заявки)?|откликнуться быстро|быстрый отклик)(?:\s+(?:to .+|на .+))?$/i;
+  const liExternalText = /^(?:apply(?: on (?:company|external) (?:website|site))?|откликнуться|откликнуться на сайте работодателя|подать заявку)$/i;
+  const liSubmitText = /^(?:submit application|send application|отправить (?:отклик|заявку))$/i;
+  const liNextText = /^(?:next(?: step)?|continue(?: to (?:the )?next step)?|review(?: (?:your )?application)?|далее|продолжить|проверить|просмотреть(?: заявку| отклик)?|проверка)\.?$/i;
+  const liSentText = /^(?:your application was sent(?: to .+)?|your application has been submitted(?: to .+)?|application submitted|application sent|thank you for applying(?: to .+)?|ваш[а] (?:заявка|отклик) отправлен[а]?(?: в .+)?|(?:заявка|отклик) отправлен[а]?)[.!]?$/i;
+  const liLoginWall = () => /\/(?:login|authwall|signup|uas|checkpoint)(?:\/|$)/i.test(location.pathname) ||
+    !!liFirst(document, 'input[name=session_key], input#username[type=email], form[action*="/login"] input[type=password], nav a[href*="/login"]');
+  const liTop = () => liFirst(document, '.job-details-jobs-unified-top-card, .jobs-unified-top-card, .top-card-layout');
+  const liHasApplied = root => !![...root.querySelectorAll('span, p, li, time, [role=status], [aria-label], .job-card-container__footer-item, .jobs-s-apply--applied')]
+    .find(e => vis(e) && !e.closest('a, h1, h2, h3, h4') && liMatches(e, liAppliedText));
+  const liEasyButton = root => root && [...root.querySelectorAll('button, a[role=button]')]
+    .find(e => vis(e) && !e.disabled && e.getAttribute('aria-disabled') !== 'true' &&
+      (!e.href || e.getAttribute('href') === '#') && liMatches(e, liEasyText));
+  const liDialog = () => [...document.querySelectorAll('[role=dialog], .jobs-easy-apply-modal')].find(e =>
+    vis(e) && (e.classList.contains('jobs-easy-apply-modal') || e.querySelector('.jobs-easy-apply-content') ||
+      (e.querySelector('form') && [...e.querySelectorAll('h1, h2')].some(h => /^(?:apply to |easy apply|отклик в |отклик на )/i.test(clean(h.innerText))))));
+  const liLimit = () => [...document.querySelectorAll('[role=alert], [role=dialog], .artdeco-toast-item')]
+    .some(e => vis(e) && /(?:reach(?:ed)?|hit).{0,40}(?:daily|easy apply).{0,30}limit|limit.{0,35}(?:easy apply|applications)|достиг.{0,32}лимит.{0,32}(?:отклик|заявк)/i.test(clean(e.innerText)));
+  const liSent = () => [...document.querySelectorAll('[role=dialog] h2, [role=dialog] h3, [role=status], .artdeco-toast-item__message, .jobs-easy-apply-modal h2')]
+    .some(e => vis(e) && liMatches(e, liSentText));
+  const liResults = () => liFirst(document, '.jobs-search-results-list, .scaffold-layout__list, .jobs-search__results-list, .jobs-collection-list') ||
+    liFirst(document, 'main');
+  const liActiveTop = id => {
+    if (!id || id !== liCurrentId()) return null;
+    const top = liTop();
+    if (!top) return null;
+    const job = top.closest('[data-job-id], [data-occludable-job-id]');
+    const cardId = job && liJobKey(job.getAttribute('data-job-id') || job.getAttribute('data-occludable-job-id'));
+    const titleLink = liFirst(top, 'h1 a[href*="/jobs/view/"], h2 a[href*="/jobs/view/"]');
+    const visibleId = cardId || (titleLink && liViewId(titleLink));
+    return (visibleId ? visibleId === id : liViewId(location) === id) ? top : null;
+  };
+  const liForm = job => {
+    if (!liActiveTop(job) || liLoginWall()) return null;
+    const modal = liDialog();
+    const id = modal && liJobKey(modal.getAttribute('data-job-id'));
+    return id && id !== job ? null : modal;
+  };
 
   return {
     // Снимок страницы: интерактивные элементы (сначала поля и кнопки, потом ссылки) + видимый текст.
-    snapshot() {
+    snapshot(root = document, readValues = true) {
       document.querySelectorAll('[data-ag-id]').forEach(e => e.removeAttribute('data-ag-id'));
       const controls = [], links = [];
       let k = 0;
       const sel = 'button, input, textarea, select, [contenteditable="true"], [role=button], [role=checkbox], [role=radio], ' +
         '[role=option], [role=tab], [role=combobox], summary, a[href], label';
-      for (const e of document.querySelectorAll(sel)) {
+      for (const e of root.querySelectorAll(sel)) {
         const type = (e.type || '').toLowerCase();
-        if (type === 'hidden' || e.disabled) continue;
+        if (type === 'hidden' || e.disabled || (!readValues && (type === 'password' || e.closest('a[href]')))) continue;
         // label берём только если её поле скрыто (кастомные радио/чекбоксы)
         if (e.tagName === 'LABEL') {
           const c = e.control || e.querySelector('input');
@@ -77,12 +131,14 @@ window.__ag = (function () {
         const qa = e.getAttribute('data-qa'); if (qa) item.qa = qa.slice(0, 60);
         if (type === 'checkbox' || type === 'radio') item.checked = e.checked;
         if (e.tagName === 'SELECT') item.options = [...e.options].map(o => clean(o.text)).filter(Boolean).slice(0, 30);
-        if (isField && e.tagName !== 'SELECT' && type !== 'checkbox' && type !== 'radio') item.value = clean(e.value || e.innerText).slice(0, 60);
+        if (isField && e.tagName !== 'SELECT' && type !== 'checkbox' && type !== 'radio' && (readValues || (e.value || e.innerText))) {
+          item.value = readValues ? clean(e.value || e.innerText).slice(0, 60) : '(заполнено)';
+        }
         if (e.required) item.required = true;
         if (e.tagName === 'A') { item.href = (e.getAttribute('href') || '').slice(0, 80); links.push(item); } else controls.push(item);
       }
       const elements = controls.slice(0, 110).concat(links.slice(0, 150 - Math.min(110, controls.length)));
-      const text = clean((document.body ? document.body.innerText : '')).slice(0, 2500);
+      const text = clean(root === document ? (document.body ? document.body.innerText : '') : root.innerText).slice(0, 2500);
       return JSON.stringify({ url: location.href, title: document.title, text, elements });
     },
     click(id) { const e = el(id); if (!e) return 'missing'; e.scrollIntoView({ block: 'center' }); e.click(); return 'ok'; },
@@ -352,33 +408,114 @@ window.__ag = (function () {
     },
 
     // ---------- LinkedIn ----------
-    // Вакансии на странице поиска: ссылки /jobs/view/<id> и карточки с data-job-id
-    liLinks() {
-      const out = [], seen = new Set();
-      const appliedIn = el => { const c = el && (el.closest('li, [data-job-id], [data-occludable-job-id]') || el); const ct = c ? clean(c.innerText) : '';
-        return /Applied\b|Вы откликнулись|Отклик отправлен|Заявка отправлена/.test(ct) && ct.length < 2000; };
-      const add = (id, t, el) => { if (!id || seen.has(id)) return; t = clean(t); if (t.length < 3) return; seen.add(id); out.push({ id, title: t.slice(0, 150), applied: appliedIn(el) }); };
-      for (const a of document.querySelectorAll('a[href*="/jobs/view/"]')) {
-        const m = (a.getAttribute('href') || '').match(/\/jobs\/view\/(?:[^/?]*-)?(\d{6,})/);
-        if (m) add(m[1], a.getAttribute('aria-label') || a.innerText, a);
-      }
-      for (const c of document.querySelectorAll('[data-job-id], [data-occludable-job-id]')) {
-        const id = c.getAttribute('data-job-id') || c.getAttribute('data-occludable-job-id');
-        const t = c.querySelector('a, strong, h3');
-        if (/^\d{6,}$/.test(id || '')) add(id, t ? (t.getAttribute('aria-label') || t.innerText) : '', c);
-      }
-      return JSON.stringify(out);
+    liSession() {
+      if (!liHost(location)) return 'unavailable';
+      if (liLoginWall()) return 'login';
+      return liFirst(document, '#global-nav, .global-nav, nav[aria-label="Primary Navigation"]') ? 'signed-in' : 'unavailable';
     },
-    // Кнопка «Easy Apply» (на английском и русском интерфейсе)
-    liEasyApply() {
-      const re = /easy apply|простая подача|откликнуться быстро|быстрый отклик/i;
-      const b = [...document.querySelectorAll('button, a[role=button]')].find(x => vis(x) && re.test(clean(x.innerText || x.getAttribute('aria-label'))));
+    liLinks() {
+      const root = liResults();
+      if (!root || !liHost(location) || liLoginWall()) return '[]';
+      const items = new Map();
+      const add = (id, title, card) => {
+        const text = clean(title);
+        if (!id || text.length < 3) return;
+        const applied = liHasApplied(card);
+        const previous = items.get(id);
+        if (!previous) items.set(id, { id, title: text.slice(0, 150), applied });
+        else if (applied) previous.applied = true;
+      };
+      for (const a of root.querySelectorAll('a[href*="/jobs/view/"]')) {
+        if (!vis(a)) continue;
+        const card = a.closest('li, .job-card-container, [data-job-id], [data-occludable-job-id]') || a;
+        add(liViewId(a), a.getAttribute('aria-label') || a.innerText, card);
+      }
+      for (const c of root.querySelectorAll('[data-job-id], [data-occludable-job-id]')) {
+        const id = liJobKey(c.getAttribute('data-job-id') || c.getAttribute('data-occludable-job-id'));
+        const t = liFirst(c, 'a[href*="/jobs/view/"], a[href*="currentJobId="], .job-card-list__title, strong, h3');
+        add(id, t ? (t.getAttribute('aria-label') || t.innerText) : '', c);
+      }
+      return JSON.stringify([...items.values()]);
+    },
+    liScrollResults() {
+      const root = liResults();
+      if (!root) return 'missing';
+      const panel = [root, ...root.querySelectorAll('.jobs-search-results-list, [class*="scroll-pane"]')]
+        .find(e => vis(e) && e.scrollHeight > e.clientHeight + 10 && /auto|scroll/.test(getComputedStyle(e).overflowY));
+      if (panel) panel.scrollTop += Math.max(400, panel.clientHeight - 50);
+      else window.scrollBy(0, 700);
+      return 'ok';
+    },
+    liJob(id) {
+      const top = liActiveTop(id);
+      if (!top || liLoginWall()) return JSON.stringify({ state: 'unavailable' });
+      const company = liFirst(top, '.job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name, .topcard__org-name-link');
+      const title = liFirst(top, 'h1, h2');
+      const content = liFirst(document, '#job-details, .jobs-description__content, .description__text');
+      let state = 'unavailable';
+      if (liHasApplied(top)) state = 'applied';
+      else if (liEasyButton(top)) {
+        if (title && content && clean(content.innerText)) state = 'easy';
+      } else if ([...top.querySelectorAll('button, a[href]')].some(e => vis(e) && liMatches(e, liExternalText))) {
+        state = 'external';
+      }
+      return JSON.stringify({ state, title: clean(title && title.innerText), company: clean(company && company.innerText),
+        description: content ? content.innerText.trim().slice(0, 16000) : '' });
+    },
+    liEasyApply(id = liCurrentId()) {
+      const top = liActiveTop(id);
+      const b = top && !liHasApplied(top) && !liLoginWall() && !liLimit() && liEasyButton(top);
       if (!b) return 'missing';
       b.scrollIntoView({ block: 'center' }); b.click(); return 'ok';
     },
-    liApplied() {
-      const t = clean(document.body ? document.body.innerText : '').slice(0, 6000);
-      return /\bApplied\b \d|Application submitted|Вы откликнулись|Отклик отправлен|Заявка отправлена/i.test(t) ? 'true' : 'false';
+    liApplied(id = liCurrentId()) {
+      const top = liActiveTop(id);
+      return top && (liHasApplied(top) || liSent()) ? 'true' : 'false';
+    },
+    liApplyState(id) {
+      if (liLoginWall() || id !== liCurrentId()) return 'missing';
+      if (this.liApplied(id) === 'true') return 'sent';
+      if (liLimit()) return 'limit';
+      return liForm(id) ? 'form' : 'missing';
+    },
+    liSnapshot(id) {
+      const modal = liForm(id);
+      return modal ? this.snapshot(modal, false) : '{}';
+    },
+    liFormAction(job, id, action, value) {
+      const modal = !liLimit() && liForm(job);
+      if (!modal) return 'missing';
+      if (action === 'scroll') {
+        const area = [modal, ...modal.querySelectorAll('.jobs-easy-apply-content, .artdeco-modal__content')]
+          .find(e => e.scrollHeight > e.clientHeight + 10 && /auto|scroll/.test(getComputedStyle(e).overflowY)) || modal;
+        area.scrollTop += value === 'up' ? -550 : 550;
+        return 'ok';
+      }
+      const e = el(id);
+      if (!e || !modal.contains(e) || e.disabled || e.getAttribute('aria-disabled') === 'true' || e.closest('a[href]') ||
+          (!vis(e) && e.type !== 'file')) return 'missing';
+      const button = e.matches('button, input[type=submit], [role=button]');
+      if (button && liMatches(e, liSubmitText)) {
+        if (action === 'click') return 'submit';
+        if (action === 'submit') return this.click(id);
+      }
+      if (action === 'click') {
+        if (e.matches('input[type=file]')) {
+          const field = e.closest('.jobs-document-upload, fieldset');
+          const label = labelOf(e) || clean(field && field.innerText);
+          if (!/r[eé]sum[eé]|\bcv\b|резюме/i.test(label) || /cover letter|сопроводител/i.test(label)) return 'manual';
+          return this.click(id);
+        }
+        if ((button && liMatches(e, liNextText)) ||
+            (e.matches('input[type=radio], [role=radio], [role=option], [role=combobox]')) ||
+            (e.matches('label') && e.control && modal.contains(e.control) && e.control.type === 'radio')) return this.click(id);
+        return 'manual';
+      }
+      if (action === 'type' && e.matches('textarea, input:not([type]), input[type=text], input[type=number], input[type=email], input[type=tel], input[type=url], [contenteditable=true]')) {
+        return this.type(id, value);
+      }
+      if (action === 'select' && e.matches('select')) return this.select(id, value);
+      return 'manual';
     },
 
     // ---------- hh.ru ----------
