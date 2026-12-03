@@ -30,15 +30,15 @@
       ['лес;дол/полны', 'и', ''],
       ['природа/оживает|настроение/улучшается', 'и', ''],
     ], [
-      ['она/называла', 'или;или#2', ''],
-      ['/удавалось найти|/было очень много', 'и;зато', 'зато'],
+      ['она/николенькой;называла', 'или;или#2', ''],
+      ['/удавалось найти|вишни;много/было', 'и;зато', 'зато'],
       ['условия/пугали|необходимость/тревожила', 'и', ''],
       ['он/уселся;углубился', 'и;как;так и', 'так'],
       ['мы/сложили;были готовы выезжать', 'и;и#2;и#3', 'книги'],
     ], [
       ['кропин/сказал', 'ни;ни#2', ''],
       ['пункт/помещался|лёва/поднимался;всматривался', 'и;и#2;и#3', 'и'],
-      ['/было;радостно;тревожно', 'не столько;сколько', 'сколько'],
+      ['получать/было;радостно;тревожно', 'не столько;сколько', 'сколько'],
       ['/желаю', 'и;и#2;и#3', 'с конопушками;с чубчиками'],
       ['брови;волоски/были покрыты', 'и;и#2', 'видимые'],
     ], [
@@ -74,34 +74,37 @@
     ['s:жители;туристы|circ:пешком;при помощи~транспорта|obj/circ:по улочкам;набережным;мостам', 'obj:прогулок;экскурсий', '', 'p:одним из символов;средством передвижения;служит', 'def:старинной;оснащённой небольшой кабиной'],
     ['p:богат;знаменит;беднел;мельчал;потерялся', 'p:собирался;готовился начать;рисовал', 'circ:мрачней;ниже', 'def:юношеские;обманувшие его;обманутые им', ''],
     ['def:тёмными;часто до половины размётанными', 'p:волновалось;лоснилось|circ:широко;мягко', 'p:вынул;подал', 's:лес;дол', ''],
-    ['circ:дома;в разговорах|obj:родственниками;друзьями', 'obj:землянику;грибы', '', 'p:уселся;углубился|def:пролетевших быстро предыдущих суток;нынешнего утра', 'p:сложили;были готовы выезжать|obj:продовольствие;тёплые вещи;книги;антиквариат'],
+    ['circ:дома;в разговорах|obj:родственниками;друзьями', 'obj:землянику;грибы', '', 'p:уселся;углубился|obj:суток;утра', 'p:сложили;были готовы выезжать|obj:продовольствие;тёплые вещи;книги;антиквариат'],
     ['', 'p:поднимался;всматривался|def:бородачей;носителей', 'p:радостно;тревожно', 'obj:русым;черноволосым;с конопушками;кудряшками;с чубчиками;косичками', 's:брови;волоски|def:мельчайшие;видимые только при ярком свете|circ:на висках;на переносице'],
     ['p:пить;есть;перестала спать;ходить могла', '', 'p:мог бы обжиться;подружился', 'p:предназначалась;занята была|obj:столом;прислугой;ганей;семейством', 'p:затихал;начинал бушевать'],
     ['p:любили;играли;связывали', 'p:композитором;педагогом;дирижёром;музыкальным критиком', '', 'p:увлекался;был поклонником|def:моцарта;глинки', 'def:неповторимыми по своему многообразию;живо воздействующими на чувства слушателей'],
-    ['p:собирал;разбирал|def:человека;его отдельных органов', 'p:почувствовала;стала горячо и самозабвенно молиться|def:цепенеющие;почти полностью обессиленные|circ:горячо;самозабвенно', 's:яблоки;стволы|def:красные;душистые;рук;шеи', 'p:опустила;затрепетала|def:певучие;раскалённые князем-басурманом', 'p:поворачивается;спорит|circ:резко;энергично|def:сизом;красном от настольной лампы'],
-    ['circ:сверху;снизу;с боков', '', 's:результат;накал;интерес', 'obj:гражданами;хорошими людьми', 'obj:отсутствие;строение|def:пузыря;мускулатуры'],
+    ['p:собирал;разбирал|def:человека;его отдельных органов', 'p:почувствовала;стала~молиться|def:цепенеющие;почти полностью обессиленные|circ:горячо;самозабвенно', 's:яблоки;стволы|def:красные;душистые;рук;шеи', 'p:опустила;затрепетала|def:певучие;раскалённые князем-басурманом', 'p:поворачивается;спорит|circ:резко;энергично|def:сизом;красном от настольной лампы'],
+    ['circ:сверху;снизу;с боков', '', 's:результат;накал;интерес', 'obj:гражданами;хорошими людьми', 'obj:отсутствие;строение|obj:пузыря;мускулатуры'],
   ];
   const boundaries = [
     ['', '', '', '', ''],
     ['', '', '400|среди', '', ''],
-    ['', '', '', '', 'праздник|и придут'],
-    ['', 'зеленело|всё#2', '', '', 'оживает|и у'],
-    ['', 'редко|зато', 'условия|и не', '', ''],
-    ['', 'пункт|и лёва', '', '', ''],
-    ['', 'актрис|и поэтому', '', '', ''],
-    ['', '', 'успеха|и только', '', ''],
-    ['кукол|так и', 'её|и тогда', 'плодородия|и запах', 'страха|и заныли', 'пластами|и тёмненькая'],
-    ['', 'односельчанам|либо', '', 'людьми|и при', ''],
+    ['', '', '', '', 'праздник|придут'],
+    ['', 'зеленело|всё#2', '', '', 'оживает|у'],
+    ['', 'редко|вишни', 'условия|не#2', '', ''],
+    ['', 'пункт|лёва', '', '', ''],
+    ['', 'актрис|поэтому', '', '', ''],
+    ['', '', 'успеха|только', '', ''],
+    ['кукол|павел', 'её|тогда', 'плодородия|запах', 'страха|заныли', 'пластами|тёмненькая'],
+    ['', 'односельчанам|уезжай', '', 'людьми|при', ''],
   ];
 
   const requiredDefinitions = {
+    '3:2': ['длинными', 'розовыми'],
+    '4:2': ['жить'],
+    '4:3': ['предыдущих', 'нынешнего'],
     '0:1': ['домашнее', 'серенькое'],
     '1:1': ['знаменитые', 'венецианские'],
   };
   const participles = {
     '0:0': ['заложенное тучами'], '1:4': ['оснащённой небольшой кабиной'],
     '2:3': ['обманувшие его', 'обманутые им'], '3:0': ['часто до половины размётанными'],
-    '5:4': ['видимые только при ярком свете'], '7:4': ['живо воздействующими на чувства слушателей'],
+    '4:3': ['пролетевших быстро'], '5:4': ['видимые только при ярком свете'], '7:4': ['живо воздействующими на чувства слушателей'],
     '8:1': ['почти полностью обессиленные'], '8:2': ['намазанные известью'],
     '8:3': ['раскалённые князем-басурманом'],
   };
@@ -117,7 +120,7 @@
     A: 'Противительный или присоединительный союз между однородными членами',
     P: 'Граница пар однородных членов',
     S: 'Граница частей сложного предложения',
-    I: 'Одиночный союз между однородными членами',
+    I: 'Одиночный соединительный или разделительный союз между однородными членами',
     G: 'Общий элемент у частей сложного предложения',
     F: 'Фразеологизм',
     M: 'Побудительные части с одиночным союзом',
@@ -133,52 +136,29 @@
     ['T', 'SD', 'S', 'D', 'G'], ['RR', 'M', 'T', 'S', 'A'],
   ];
 
+  // Промежуток перед словом (^) или после слова: подсвечиваем его на доске.
   const extraQuestions = {
-    '0:0': [['Почему перед «и мечтать» нет запятой?', 'I']],
-    '0:1': [['Почему между «домашнее» и «серенькое» нет запятой?', 'H']],
-    '0:2': [['Какой союз соединяет картины, вазы и часы, даже если перед первым словом И нет?', 'R']],
-    '0:4': [['Почему нет запятой между «лекарства» и «и сошли»?', 'I']],
-    '1:0': [['Почему перед «и мостам» нет запятой?', 'I']],
-    '1:1': [['Почему между «знаменитые» и «венецианские» нет запятой?', 'H']],
-    '1:4': [['Почему после «кабиной» нет запятой?', 'B']],
-    '2:0': [['Почему перед «и знаменит» нет запятой?', 'I']],
-    '2:1': [['Почему перед «и готовился» нет запятой?', 'I']],
-    '2:3': [['Почему перед «или обманутые» нет запятой?', 'I']],
-    '3:1': [['Почему внутри «волновалось и лоснилось» нет запятой?', 'I']],
-    '3:2': [['Почему между «длинными» и «розовыми» нет запятой?', 'H']],
-    '4:1': [['Почему между «землянику» и «грибы» нет запятой?', 'I']],
-    '4:3': [['Почему перед «и углубился» нет запятой?', 'I'], ['Почему между «пролетевших быстро» и «предыдущих» нет запятой?', 'H']],
-    '4:4': [['Почему между «продовольствие» и «тёплые вещи» нет запятой?', 'I']],
-    '5:1': [['Почему перед «и с почтением всматривался» нет запятой?', 'I']],
-    '5:3': [['Почему между «русым» и «черноволосым» нет запятой?', 'I']],
-    '5:4': [['Почему между «брови Клары» и «и даже мельчайшие… волоски» нет запятой?', 'I']],
-    '6:0': [['Почему перед «и насилу ходить могла» нет запятой?', 'I']],
-    '7:0': [['Почему перед «и играли» нет запятой?', 'I']],
-    '7:1': [['Почему перед «и музыкальным критиком» нет запятой?', 'I']],
-    '8:0': [['Почему внутри «собирал и разбирал» нет запятой?', 'I']],
-    '8:1': [['Почему перед «и стала… молиться» нет запятой?', 'I']],
-    '8:2': [['Почему между «намазанные известью» и «белые» нет запятой?', 'H']],
-    '8:3': [['Почему перед «и заныли» нет запятой?', 'G']],
-    '9:2': [['Почему перед «да интерес» нет запятой?', 'I']],
-    '9:3': [['Почему перед «и хорошими людьми» нет запятой?', 'I']],
-    '9:4': [['Почему перед «и мускулатуры» нет запятой?', 'I']],
+    '0:0': [['^и', 'I']], '0:1': [['^серенькое', 'H']], '0:4': [['^и#2', 'I']],
+    '1:0': [['^и#2', 'I']], '1:1': [['^венецианские', 'H']], '1:4': [['кабиной', 'B']],
+    '2:0': [['^и', 'I']], '2:1': [['^и', 'I']], '2:3': [['^или', 'I']],
+    '3:1': [['^и#2', 'I']], '3:2': [['^розовыми', 'H']],
+    '4:3': [['^и#1', 'I'], ['^предыдущих', 'H']], '4:4': [['^и#1', 'I']],
+    '5:1': [['^и#2', 'I']], '5:3': [['^и#1', 'I']], '5:4': [['^и#1', 'I']],
+    '6:0': [['^и', 'I']],
+    '7:0': [['^и', 'I']], '7:1': [['^и#2', 'I']],
+    '8:0': [['^и#2', 'I']], '8:1': [['^и#2', 'I']], '8:2': [['^белые', 'H']], '8:3': [['^и#2', 'G']],
+    '9:2': [['^да', 'I']], '9:3': [['^и', 'I']], '9:4': [['^и', 'I']],
   };
-  const noCommaQuestions = {
-    '0:1': 'Почему перед «и сидел» нет запятой?',
-    '2:2': 'Почему внутри «мрачней и ниже» нет запятой?',
-    '3:2': 'Почему перед «и подал» нет запятой?',
-    '3:3': 'Почему внутри «лес и дол» нет запятой?',
-    '4:0': 'Почему перед «или» нет запятой?',
-    '5:0': 'Почему внутри «ни да ни нет» нет запятой?',
-    '6:3': 'Почему перед «и занята была» нет запятой?',
-    '9:1': 'Почему перед «либо уезжай» нет запятой?',
-    '0:4': 'Почему между «еду» и «и лекарства» нет запятой?',
-    '1:1': 'Почему перед «и экскурсий» нет запятой?',
-    '2:4': 'Почему перед «и придут гости» нет запятой?',
-    '3:4': 'Почему перед «и у многих людей» нет запятой?',
-    '4:2': 'Почему перед «и не тревожила» нет запятой?',
-    '8:4': 'Почему перед «и тёмненькая головка» нет запятой?',
+  const noCommaGaps = {
+    '0:1': '^и', '0:4': '^и#1', '1:1': '^и', '2:2': '^и', '2:4': '^и',
+    '3:2': '^и', '3:3': '^и', '3:4': '^и', '4:0': '^или', '4:1': '^и', '4:2': '^и',
+    '5:0': '^ни#2', '6:3': '^и#2', '8:4': '^и#1', '9:1': '^либо',
   };
+  const stepNotes = {
+    '0:0': { 2: '«Грустить» и «мечтать» — дополнения. Эти действия выполняет человек, а не небо. Задаём вопрос от сказуемого: «заставляет что?» — «грустить и мечтать».' },
+    '3:0': { 1: 'Здесь И — частица, а не союз. Она не соединяет однородные члены или части сложного предложения.' },
+  };
+  const liveNote = 'Слово «жить» — определение. Вопрос задаём от слова «необходимость»: какая? — жить.';
   const commonWords = {
     '2:4': ['завтра', 'circ', 'когда'],
     '3:4': ['весной', 'circ', 'когда'],
@@ -216,18 +196,12 @@
       return i ? found[0] : found[found.length - 1] + 1;
     }) : [];
     const commaPositions = split(commas).map((w) => words(sent, w)[0]);
-    const questions = [...rule].map((code, i) => {
-      const at = commaPositions[i];
-      const before = sent.words[at - 1], next = sent.words[at];
-      const n = /^(и|а|но|то|так|ни|либо|сколько)$/i.test(next || '') ? 2 : 1;
-      const after = at === undefined ? '' : sent.words.slice(at, at + n).join(' ');
-      const q = at === undefined ? (noCommaQuestions[id] || 'Какое правило объясняет отсутствие запятых?') :
-        `Почему после «${before}», перед «${after}», нужна запятая?`;
-      return [q, code];
-    }).concat(extraQuestions[id] || []);
+    const gap = (word) => word.startsWith('^') ? words(sent, word.slice(1))[0] : words(sent, word).at(-1) + 1;
+    const questions = [...rule].map((code, i) => ({ at: commaPositions[i] ?? gap(noCommaGaps[id]), code }));
+    for (const [word, code] of extraQuestions[id] || []) questions.push({ at: gap(word), code });
     const common = commonWords[id]?.map((item, i) => i === 0 ? words(sent, item)[0] : item);
-    const arrows = common ? groups.map((group) => ({ from: [...group.p, ...group.s], to: [common[0]], questions: [common[2]] })) : [];
-    return { sent, groups, rings, squareRings, members, division, questions, common, arrows,
+    const arrows = common ? groups.map((group) => ({ from: group.p, to: [common[0]], questions: [common[2]] })) : [];
+    return { id, sent, groups, rings, squareRings, members, division, questions, common, arrows,
       separateBases: id === '2:0' ? words(sent, 'мельчал') : [],
       definitions: (requiredDefinitions[id] || []).flatMap((word) => words(sent, word)),
       participles: (participles[id] || []).map((phrase) => {
@@ -255,7 +229,9 @@
     const tools = el.querySelector('.tool-host'), extra = el.querySelector('.stage-extra');
     body.appendChild(el);
     const draftKey = `variant${index}`;
-    const state = api.draft(draftKey) || { sentence: 0, stage: 0, markings: [], rules: [], punctuationCorrect: false, response: '' };
+    const initial = { sentence: 0, stage: 0, markings: [], rules: [], punctuationCorrect: false, response: '' };
+    const completed = !!api.S.done[16];
+    const state = api.draft(draftKey) || (completed ? { ...initial, stage: 7 } : initial);
     let tries = 0, board;
     const save = () => api.saveDraft(draftKey, state);
     const current = () => ex.keys[state.sentence];
@@ -269,10 +245,14 @@
       board = new M.Board(host, key.sent, {
         spanRings: true, romanBases: true, useLinks: true, editLinks: true, labels: ['ПО'],
         squareRingStarts: key.squareRings, separateBases: key.separateBases,
+        arrowHint: 'Проведи стрелки от сказуемых к общему второстепенному члену.',
+        canStartArrow: (i) => key.arrows.some(({ from }) => from.includes(i)),
+        canEndArrow: (i) => i === key.common?.[0],
         marks: state.markings[state.sentence],
         onChange: (marks) => { state.markings[state.sentence] = marks; save(); },
       });
-      if (state.stage === 4) explainPunctuation();
+      if (state.notice) showStepNote(state.notice);
+      else if (state.stage === 4) explainPunctuation();
       else if (state.stage === 5) showAnalysis();
       else setStage();
     }
@@ -281,27 +261,32 @@
       const [title, help, stageTools] = stages[state.stage];
       board.startStage();
       tools.replaceChildren();
-      M.toolbar(tools, board, stageTools);
-      panel.innerHTML = `<p>Предложение ${state.sentence + 1} из ${ex.keys.length}</p><div class="ap-cur"><b>Шаг ${state.stage + 1}. ${title}</b><small>${help}</small></div>`;
+      const key = current();
+      const showArrow = stageTools.includes('arrow') && key.arrows.length;
+      M.toolbar(tools, board, showArrow ? stageTools : stageTools.filter((tool) => tool !== 'arrow' && tool !== 'common'));
+      const arrowHelp = state.stage === 2 ? ' Стрелки нужны только для общего второстепенного члена или общей придаточной части.' : '';
+      panel.innerHTML = `<p>Предложение ${state.sentence + 1} из ${ex.keys.length}</p><div class="ap-cur"><b>Шаг ${state.stage + 1}. ${title}</b><small>${help}${arrowHelp}</small></div>`;
       api.foot({ label: 'Проверить этап', onClick: check });
-      if (state.stage === 2 && index === 3 && state.sentence === 0) {
-        extra.appendChild(h('<p class="tcard yellow">Здесь И — частица. Она стоит между сказуемым «попадались» и подлежащим «деревеньки» и не соединяет однородные члены или части сложного предложения.</p>'));
-      }
     }
-    function reference(key, marks) {
+    function reference(key, marks, stage = state.stage) {
       const m = M.clone(marks);
-      if (state.stage === 0 || state.stage === 2) {
+      if (stage === 0 || stage === 2) {
         m.mem = {};
         key.groups.forEach((g, i) => ['s', 'p'].forEach((type) => g[type].forEach((w) => { m.mem[w] = { t: type, b: i + 1 }; })));
       }
-      if (state.stage === 1) {
+      if (stage === 1) {
         m.rings = key.rings.flat();
         m.squareRings = key.squareRings;
         m.rl = key.rings.flatMap((r) => r.slice(1));
       }
-      if (state.stage === 2) {
+      if (stage === 2) {
         m.labels = {}; m.phraseLabels = {}; m.bars = [];
         m.obj = []; m.def = [...key.definitions]; m.circ = []; m.links = [];
+        key.groups.forEach((group) => ['s', 'p'].forEach((type) => {
+          group[type].forEach((w, i, row) => {
+            if (w === row[i - 1] + 1 && !key.separateBases.includes(w)) m.links.push(w);
+          });
+        }));
         key.members.forEach(({ types: [type], words }) => {
           m.labels[words[0]] = 'o:' + type;
           if (m[type]) m[type].push(...words);
@@ -316,7 +301,7 @@
         if (key.common) {
           const [i, type, question] = key.common;
           m[type].push(i);
-          m.common[i] = 'Общий член';
+          m.common[i] = M.COMMON_MEMBER;
           m.arrows = key.arrows.map((a) => [a.from[0], i, question + '?']);
           m.cross.push(...key.arrows.map((a) => a.from[0]));
         }
@@ -326,7 +311,7 @@
           m.gm[start] = (m.gm[start] || '') + '[';
         }
       }
-      if (state.stage === 3) m.commas = key.commas;
+      if (stage === 3) m.commas = key.commas;
       return m;
     }
 
@@ -362,6 +347,10 @@
       const extraCircle = Object.keys(marks.labels).some((i) => marks.labels[i].startsWith('o:') &&
         !key.members.some(({ words }) => words.includes(+i)));
       if (extraCircle) return 'Есть лишний кружок. Проверь, однородны ли отмеченные члены.';
+      if (key.id === '4:3' && ['суток', 'утра'].some((word) => {
+        const [i] = words(key.sent, word);
+        return marks.def.includes(i) || marks.circ.includes(i);
+      })) return '«Суток» и «утра» подчеркни как дополнения.';
       if (key.definitions.some((i) => !marks.def.includes(i))) return 'Отметь неоднородные определения волнистой линией.';
       if (key.unmarked.some((i) => ['def', 'circ', 'obj'].some((type) => marks[type].includes(i)) || marks.mem[i])) return 'Проверь, нет ли лишних подчёркиваний.';
       if (key.participles.some(({ span: phrase }) => !phrase.every((i) => marks.def.includes(i)) ||
@@ -371,17 +360,19 @@
       }
       if (key.division.length) {
         const [end, start] = key.division;
-        const close = [end, start, start + 1, start + 2].some((i) => marks.gm[i]?.includes(']'));
-        const open = [0, 1, 2].some((i) => marks.gm[i]?.includes('[')) &&
-          [end, start, start + 1, start + 2].some((i) => marks.gm[i]?.includes('['));
-        if (!(close && open && marks.gm[key.sent.words.length]?.includes(']'))) return 'Проверь квадратные скобки вокруг обеих частей предложения.';
+        const expected = { 0: '[', [end]: ']', [key.sent.words.length]: ']' };
+        expected[start] = (expected[start] || '') + '[';
+        if (!same(Object.keys(marks.gm).filter((i) => marks.gm[i]), Object.keys(expected)) ||
+            !Object.keys(expected).every((i) => marks.gm[i] === expected[i])) {
+          return 'Проверь границы частей. Сочинительный союз между основами оставь за скобками.';
+        }
       }
       if (key.common) {
         const [i, type] = key.common;
-        if (!marks[type].includes(i) || marks.common[i] !== 'Общий член')
+        if (!marks[type].includes(i) || marks.common[i] !== M.COMMON_MEMBER)
           return 'Подчеркни общий второстепенный член предложения и подпиши его.';
-        if (!M.checkArrows(marks, key.arrows, marks.arrows.map(([from, to]) => ({ from, to: [to] }))).ok)
-          return 'Проведи стрелки от обеих основ к общему члену и подпиши вопрос.';
+        if (!M.checkArrows(marks, key.arrows).ok)
+          return 'Проведи стрелки от обоих сказуемых к общему второстепенному члену и подпиши вопрос.';
       }
       return '';
     }
@@ -389,6 +380,10 @@
     function check() {
       const key = current(), marks = board.getMarks();
       if (state.stage === 0 || state.stage === 2) {
+        if (key.id === '4:2' && marks.mem[words(key.sent, 'жить')[0]]?.t === 'p') {
+          fail([liveNote]);
+          return;
+        }
         const optional = key.groups.flatMap((g) => g.p.map((n) => n - 1).filter((n) => /^н[еи]$/i.test(key.sent.words[n] || '')));
         const result = M.checkBases(marks, { groups: key.groups, optional });
         if (!result.ok) { fail(result.msgs); return; }
@@ -421,6 +416,32 @@
 
     function advance() {
       api.feedback(null);
+      const note = stepNotes[current().id]?.[state.stage];
+      if (note) {
+        state.notice = note;
+        save();
+        showStepNote(note);
+      } else nextStage();
+    }
+
+    function showStepNote(note) {
+      freezeBoard();
+      const button = h('<button type="button" class="tcard yellow step-note"></button>');
+      button.textContent = note;
+      const next = () => {
+        delete state.notice;
+        board.readOnly = false;
+        board.el.classList.remove('ro');
+        extra.replaceChildren();
+        nextStage();
+      };
+      button.addEventListener('click', next);
+      extra.replaceChildren(button);
+      api.foot({ label: 'Понятно', onClick: next });
+      button.scrollIntoView({ block: 'nearest' });
+    }
+
+    function nextStage() {
       state.stage++;
       save();
       if (state.stage === 4) explainPunctuation(); else setStage();
@@ -429,11 +450,15 @@
     function freezeBoard() {
       board.startStage();
       board.readOnly = true;
+      board.el.classList.add('ro');
       tools.replaceChildren();
     }
     function result() {
       const correct = state.punctuationCorrect;
-      return h(`<p class="punct-result ${correct ? 'correct' : 'incorrect'}">${correct ? 'Запятые расставлены верно.' : 'В расстановке запятых есть ошибка.'}</p>`);
+      const message = correct
+        ? current().commas.length ? 'Запятые расставлены верно.' : 'В этом предложении запятых нет.'
+        : 'В расстановке запятых есть ошибка.';
+      return h(`<p class="punct-result ${correct ? 'correct' : 'incorrect'}">${message}</p>`);
     }
 
     function explainPunctuation() {
@@ -441,22 +466,41 @@
       panel.innerHTML = '<div class="ap-cur"><b>Объясни пунктуацию</b></div>';
       extra.replaceChildren(result());
       const key = current();
-      const form = h(`<div class="reasons">${key.questions.map(([caption, code]) => {
-        const choices = 'DNRTAPS'.includes(code) ? ['D','N','R','T','A','P','S'] : ['I','G','F','M','H','B'];
-        const label = caption.replaceAll('"', '&quot;');
-        return `<label>${caption}<select class="rs-sel" aria-label="${label}"><option value="">Выбери причину</option>${choices.map((value) => `<option value="${value}">${rules[value]}</option>`).join('')}</select></label>`;
-      }).join('')}</div>`);
-      extra.appendChild(form);
-      const selects = [...form.querySelectorAll('select')];
-      selects.forEach((select, i) => {
-        select.value = state.rules[i] || '';
-        select.addEventListener('change', () => { state.rules[i] = select.value; save(); setCheck(); });
+      const form = h('<div class="reasons"></div>');
+      const gaps = key.questions.map(({ at }, i) => {
+        const gap = board.gapEls[at];
+        gap.classList.add('reason-gap');
+        gap.querySelector('.w').appendChild(h(`<span class="rs-gap" aria-hidden="true">${i + 1}</span>`));
+        return gap;
       });
+      const selects = key.questions.map(({ code, at }, i) => {
+        const choices = 'DNRTAPS'.includes(code) ? ['D','N','R','T','A','P','S'] : ['I','G','F','M','H','B'];
+        const caption = key.commas.includes(at) ? 'Почему здесь нужна запятая?' : 'Почему здесь нет запятой?';
+        const row = h(`<label><span><b class="rs-gap">${i + 1}</b>${caption}</span><select class="rs-sel"><option value="">Выбери причину</option>${choices.map((value) => `<option value="${value}">${rules[value]}</option>`).join('')}</select></label>`);
+        form.appendChild(row);
+        const select = row.querySelector('select');
+        select.value = state.rules[i] || '';
+        select.addEventListener('focus', () => gaps.forEach((gap, j) => gap.classList.toggle('active', i === j)));
+        gaps[i].addEventListener('click', () => select.focus());
+        select.addEventListener('change', () => {
+          state.rules[i] = select.value;
+          api.feedback(null);
+          save();
+          setCheck();
+        });
+        return select;
+      });
+      extra.appendChild(form);
       function setCheck() {
         api.foot({ label: 'Проверить', stable: true, enabled: selects.every((select) => select.value), onClick: () => {
-          state.reasonsCorrect = selects.every((select, i) => select.value === key.questions[i][1]);
-          if (!state.reasonsCorrect) api.bad(['Сверь объяснение с разбором.'], { concise: true });
-          else if (state.punctuationCorrect) { api.good(5, 0, api.mainEl); api.feedback(null); }
+          const wrong = selects.findIndex((select, i) => select.value !== key.questions[i].code);
+          if (wrong >= 0) {
+            api.bad([`Проверь объяснение для выделенного места №${wrong + 1} и попробуй ещё раз.`], { concise: true });
+            gaps.forEach((gap, i) => gap.classList.toggle('active', i === wrong));
+            return;
+          }
+          state.reasonsCorrect = true;
+          if (state.punctuationCorrect) { api.good(5, 0, api.mainEl); api.feedback(null); }
           state.stage = 5;
           save();
           showAnalysis();
@@ -469,7 +513,13 @@
       freezeBoard();
       panel.innerHTML = '<div class="ap-cur"><b>Разбор предложения</b></div>';
       const key = current(), expected = M.clone(board.getMarks());
+      board.gapEls.forEach((gap) => {
+        gap.classList.remove('reason-gap', 'active');
+        gap.querySelector('.rs-gap')?.remove();
+      });
       expected.commas = key.commas;
+      state.markings[state.sentence] = expected;
+      save();
       board.setMarks(expected);
       extra.replaceChildren(result());
       const ruleResult = state.reasonsCorrect ? 'Причины указаны верно.' : 'В причинах есть ошибка.';
@@ -485,20 +535,38 @@
     }
 
     function finalAnswer() {
-      panel.innerHTML = '<div class="ap-cur"><b>В каких предложениях нужна ровно одна запятая?</b><small>Запиши номера без пробелов и запятых.</small></div>';
-      const list = h('<ol class="ex-list"></ol>');
-      host.appendChild(list);
-      ex.keys.forEach((key, i) => {
-        const li = h('<li></li>');
-        list.appendChild(li);
-        new M.Board(li, key.sent, { marks: state.markings[i], readOnly: true, romanBases: true, useLinks: true, editLinks: true, squareRingStarts: key.squareRings, separateBases: key.separateBases });
+      const finished = state.stage === 7;
+      panel.innerHTML = finished
+        ? '<div class="ap-cur"><b>Разбор варианта</b><small>Выбери любое из пяти предложений.</small></div>'
+        : '<div class="ap-cur"><b>В каких предложениях нужна ровно одна запятая?</b><small>Запиши номера без пробелов и запятых.</small></div>';
+      const review = h('<div class="sentence-review" role="group" aria-label="Разобранные предложения"></div>');
+      const reviewed = h('<div class="sentence-review-body"></div>');
+      host.append(review, reviewed);
+      let reviewedBoard;
+      const buttons = ex.keys.map((_, i) => {
+        const button = h(`<button type="button" class="btn ghost" aria-label="Предложение ${i + 1}">${i + 1}</button>`);
+        button.addEventListener('click', () => showReview(i));
+        review.appendChild(button);
+        return button;
       });
-      if (state.stage === 7) {
+      function showReview(i) {
+        const key = ex.keys[i];
+        const marks = state.markings[i] || [0, 1, 2, 3].reduce((m, stage) => reference(key, m, stage), M.emptyMarks());
+        buttons.forEach((button, j) => button.setAttribute('aria-pressed', String(i === j)));
+        reviewedBoard?.ro?.disconnect();
+        reviewed.replaceChildren();
+        reviewedBoard = new M.Board(reviewed, key.sent, { marks, readOnly: true, romanBases: true, useLinks: true, editLinks: true, squareRingStarts: key.squareRings, separateBases: key.separateBases });
+        const explanation = h('<p class="tcard"></p>');
+        explanation.textContent = ex.explain[i].replace(/^\d+\)\s*/, '');
+        reviewed.appendChild(explanation);
+      }
+      showReview(0);
+      if (finished) {
         extra.appendChild(h(`<div class="explain card">Ответ: <b>${ex.answer}</b></div>`));
         api.foot({ label: 'Дальше' });
         return;
       }
-      const done = () => { state.stage = 7; save(); api.foot({ label: 'Дальше' }); };
+      const done = () => { state.stage = 7; save(); };
       const answer = App.Kit.answerPh(ex.answer, '', { value: state.response, onInput: (value) => { state.response = value; save(); }, digitsOnly: true });
       answer(extra, api, done);
     }
