@@ -12,8 +12,15 @@ const Markup = (() => {
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const emptyMarks = () => ({ mem: {}, def: [], circ: [], obj: [], cross: [], bars: [], arrows: [], labels: {}, phraseLabels: {}, lspan: {}, rings: [], rl: [], squareRings: [], common: {}, commas: [], gm: {}, boxes: [], links: [] });
   // Вопросы для подписи над стрелкой
+  const COMMON_MEMBER = 'Общий второстепенный член';
   const QUESTIONS = ['какой?', 'какая?', 'какое?', 'какие?', 'что делая?', 'что сделав?', 'как?', 'где?', 'когда?', 'куда?', 'почему?', 'вопреки чему?', 'что?', 'чего?'];
-  const normMarks = (m) => Object.assign(emptyMarks(), m ? clone(m) : {});
+  const normMarks = (m) => {
+    const marks = Object.assign(emptyMarks(), m ? clone(m) : {});
+    for (const i of Object.keys(marks.common)) {
+      if (marks.common[i] === 'Общий член') marks.common[i] = COMMON_MEMBER;
+    }
+    return marks;
+  };
   const toggle = (arr, v) => { const i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v); };
   const without = (arr, v) => arr.filter((x) => x !== v);
 
@@ -76,6 +83,9 @@ const Markup = (() => {
       this.hist = [];
       this.onChange = opts.onChange || (() => {});
       this.onTap = opts.onTap || (() => {});
+      this.arrowHint = opts.arrowHint;
+      this.canStartArrow = opts.canStartArrow;
+      this.canEndArrow = opts.canEndArrow;
       this.id = ++uid;
       this.el = document.createElement('div');
       this.el.className = 'board' + (this.readOnly ? ' ro' : '');
@@ -238,14 +248,6 @@ const Markup = (() => {
         }
         g.querySelector('.lines').innerHTML = this.lineHtml(joined);
       }
-      // кружок вокруг нескольких слов («не только», «но и») рисуется одним овалом
-      const rg = this.ringGroups();
-      for (let wi = 0; wi < n; wi++) {
-        const group = rg.find((g) => g[0] === wi);
-        const squared = group && (m.squareRings.includes(wi) || this.squareRingStarts.includes(wi));
-        this.wordEls[wi].classList.toggle('ring-square', !!squared && group.length === 1);
-        this.wordEls[wi].classList.toggle('ringg', rg.some((g) => g.length > 1 && g.includes(wi)));
-      }
       this.el.classList.toggle('has-arrows', m.arrows.length > 0);
       this.alignPatterns();
       this.drawArrows();
@@ -276,7 +278,7 @@ const Markup = (() => {
       const incoming = new Map();
       for (const [, to] of this.marks.arrows) incoming.set(to, (incoming.get(to) || 0) + 1);
       const headed = new Set();
-      for (const [a, b, label] of this.marks.arrows) {
+      for (const [a, b, label, bend] of this.marks.arrows) {
         const ea = this.wordEls[a], eb = this.wordEls[b];
         if (!ea || !eb) continue;
         const dep = !this.marks.cross.includes(a);
@@ -294,10 +296,12 @@ const Markup = (() => {
         const marker = headed.has(b) ? '' : ` marker-end="url(#${mid})"`;
         headed.add(b);
         const f = (n) => n.toFixed(1);
-        if (shared || this.marks.arc) {
+        if (shared || this.marks.arc || bend) {
           const apex = Math.min(y1, y2) - (this.marks.arc ? 23 : 16);
-          h += `<path d="M${f(x1)},${f(y1)} C${f(x1)},${f(apex)} ${f(x2)},${f(apex)} ${f(x2)},${f(y2)}"${marker}${cls}/>`;
-          mx = (x1 + x2) / 2; my = (y1 + y2 + 6 * apex) / 8;
+          const offset = (bend || (Math.abs(x1 - x2) < 12 ? -1 : 0)) * 17;
+          const c1 = x1 + offset, c2 = x2 + offset;
+          h += `<path d="M${f(x1)},${f(y1)} C${f(c1)},${f(apex)} ${f(c2)},${f(apex)} ${f(x2)},${f(y2)}"${marker}${cls}/>`;
+          mx = (x1 + x2 + 3 * (c1 + c2)) / 8; my = (y1 + y2 + 6 * apex) / 8;
         } else if (Math.abs(y1 - y2) < 24) {
           // одна строка — дуга над словами
           const lift = 10 + Math.min(8, Math.abs(x2 - x1) * 0.05);
@@ -313,14 +317,22 @@ const Markup = (() => {
         }
         if (label) h += `<text x="${f(mx)}" y="${f(my - 4)}" text-anchor="middle" class="arr-q${dep ? ' dep' : ''}">${esc(label)}</text>`;
       }
-      // овалы вокруг союзов из нескольких слов
-      for (const g of this.ringGroups()) {
-        if (g.length < 2) continue;
-        const a = this.wordEls[g[0]].querySelector('.w').getBoundingClientRect(), b = this.wordEls[g[g.length - 1]].querySelector('.w').getBoundingClientRect();
-        if (Math.abs(a.top - b.top) > 10) continue;
-        const squared = this.marks.squareRings.includes(g[0]) || this.squareRingStarts.includes(g[0]);
-        const x = a.left - br.left - .75, y = a.top - br.top - 3, w = b.right - a.left + 1.5, hh = a.height + 2;
-        h += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${hh.toFixed(1)}" rx="${squared ? 4 : 8}" class="ring-oval${squared ? ' square' : ''}"/>`;
+      // Одна обводка с одинаковыми отступами и толщиной на всех сторонах.
+      const padding = (parseFloat(getComputedStyle(this.sentEl).fontSize) || 18) * .15;
+      for (const group of this.ringGroups()) {
+        const squared = this.marks.squareRings.includes(group[0]) || this.squareRingStarts.includes(group[0]);
+        const rows = [];
+        for (const word of group) {
+          const rect = this.wordEls[word].querySelector('.w').getBoundingClientRect();
+          const row = rows.at(-1);
+          if (row && Math.abs(row.top - rect.top) < 4) row.right = rect.right;
+          else rows.push({ left: rect.left, right: rect.right, top: rect.top, height: rect.height });
+        }
+        for (const row of rows) {
+          const x = row.left - br.left - padding, y = row.top - br.top - padding;
+          const w = row.right - row.left + padding * 2, height = row.height + padding * 2;
+          h += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${height.toFixed(1)}" rx="${squared ? 4 : height / 2}" class="ring-oval${squared ? ' square' : ''}"/>`;
+        }
       }
       this.svg.innerHTML = h;
       // подпись над оборотом из нескольких слов — по центру оборота
@@ -400,7 +412,7 @@ const Markup = (() => {
           return;
         }
         if (this.tool === 'common') {
-          if (tok) this.openMenu(+tok.dataset.w, ['Общий член', 'Общее вводное слово', 'Общий знак ?', 'Общий знак !', 'Общее придаточное'], this.marks.common);
+          if (tok) this.openMenu(+tok.dataset.w, [COMMON_MEMBER, 'Общее вводное слово', 'Общий знак ?', 'Общий знак !', 'Общее придаточное'], this.marks.common);
           return;
         }
         if (this.tool === 'hom') {
@@ -438,9 +450,12 @@ const Markup = (() => {
         if (this.tool === 'arrow') {
           if (!tok) return;
           const wi = +tok.dataset.w;
-          if (this.pending == null) this.pending = wi;
-          else if (this.pending === wi) this.pending = null;
+          if (this.pending == null) {
+            if (this.canStartArrow && !this.canStartArrow(wi)) return;
+            this.pending = wi;
+          } else if (this.pending === wi) this.pending = null;
           else {
+            if (this.canEndArrow && !this.canEndArrow(wi)) return;
             this.snap();
             const a = [this.pending, wi];
             if (this.autoCross && !this.marks.cross.includes(a[0])) this.marks.cross.push(a[0]);
@@ -639,7 +654,7 @@ const Markup = (() => {
     const select = (t) => {
       board.setTool(t);
       wrap.querySelectorAll('.tool[data-t]').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
-      tip.textContent = TOOL_TIPS[t] || '';
+      tip.textContent = (t === 'arrow' && board.arrowHint) || TOOL_TIPS[t] || '';
       onTool && onTool(t);
     };
     wrap.addEventListener('click', (e) => {
@@ -786,5 +801,5 @@ const Markup = (() => {
     clear() { this.boards.forEach((b) => b.clear()); }
   }
 
-  return { parse, find, Board, BoardGroup, toolbar, emptyMarks, BASE_COLORS, LABELS, checkBases, checkSet, checkArrows, checkBars, checkCrossGroups, checkLabels, checkRings, clone };
+  return { COMMON_MEMBER, parse, find, Board, BoardGroup, toolbar, emptyMarks, BASE_COLORS, LABELS, checkBases, checkSet, checkArrows, checkBars, checkCrossGroups, checkLabels, checkRings, clone };
 })();

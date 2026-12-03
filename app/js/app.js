@@ -329,7 +329,7 @@ const App = (() => {
       const isCastle = n === 27;
       const cls = ['station', isDone ? 'done' : '', isCur ? 'cur' : '', ready ? 'ready' : 'soon', isCastle ? 'essay' : ''].join(' ');
       const stars = isDone ? '★'.repeat(S.done[n].stars) + '☆'.repeat(3 - S.done[n].stars) : '';
-      const st = h(`<button class="${cls}" style="left:${pt.x}px;top:${pt.y}px" data-n="${n}" data-score-side="${pt.x < W / 2 ? 'right' : 'left'}">
+      const st = h(`<button class="${cls}" style="left:${pt.x}px;top:${pt.y}px" data-n="${n}">
           <span class="st-num">${isCastle ? '✍️' : !isExamTask(n) ? '🏆' : n}</span>
           ${!ready && !isDone ? '<span class="st-lock">🔒</span>' : ''}
           ${isCur ? '<span class="st-avatar">📍</span>' : ''}
@@ -508,6 +508,7 @@ const App = (() => {
 
   function openLesson(n) {
     const L = LESSONS[n];
+    const reviewing = !!S.done[n] && (n === 16 || Object.keys(S.drafts[n] || {}).length > 0);
     const root = $('#lesson');
     root.innerHTML = `<div class="l-head">
         <button class="l-close" aria-label="Закрыть">✕</button>
@@ -623,8 +624,8 @@ const App = (() => {
       toast, confetti, sound, modal, reward, unlock,
       fly: (anchor, xp) => { const gx = reward(xp, 0, { quiet: true }); ctx.xp += gx; pending += gx; return gx; },
       finish(stars) {
+        if (reviewing) return { first: false, bonusXp: 0, bonusCoins: 0 };
         const beforeLevel = levelInfo().lvl;
-        delete S.drafts[n];
         const first = !S.done[n];
         const prev = S.done[n] || { stars: 0, times: 0 };
         S.done[n] = { stars: Math.max(prev.stars, stars), times: prev.times + 1 };
@@ -675,7 +676,7 @@ const App = (() => {
       // блок пройден: накопленный опыт + бонус улетают в копилку (за вводный блок без теории — ничего)
       const pb = blockOf(prev), nb = blockOf(i);
       let adAfter = false;
-      if (i > prev && pb && pb !== nb && !awarded.has(pb)) {
+      if (!reviewing && i > prev && pb && pb !== nb && !awarded.has(pb)) {
         awarded.add(pb);
         flush(pb === 'Задание' ? 0 : 10);
         if (pb !== 'Задание') { S.blocks = (S.blocks || 0) + 1; adAfter = shouldAd(); }

@@ -167,7 +167,7 @@
     Object.entries(spec.o || {}).forEach(([w, t]) => idxs(S, w).forEach((i) => (m.labels[i] = 'o:' + t)));
     // подпись к фразе из нескольких слов встаёт по центру фразы
     Object.entries(spec.lab || {}).forEach(([w, t]) => { const ii = idxs(S, w); m.labels[ii[0]] = t; if (ii.length > 1 && t) m.lspan[ii[0]] = ii.length; });
-    (spec.arr || []).forEach(([a, b, q]) => m.arrows.push([idxs(S, a)[0], idxs(S, b)[0], q]));
+    (spec.arr || []).forEach(([a, b, q, bend]) => m.arrows.push([idxs(S, a)[0], idxs(S, b)[0], q, bend]));
     (spec.br || []).forEach((x) => {
       const mm = x.match(/^([\[\(\{]*)(.*?)([\]\)\}]*)$/);
       const ii = idxs(S, mm[2]);
@@ -214,7 +214,7 @@
   };
 
   /* Вопросы с вариантами: [{q, options, correct, why}] */
-  const choicePh = (items, { title, grid, continueOnCorrect = false } = {}) => (box, api, done) => {
+  const choicePh = (items, { title, grid, keepCorrect = false } = {}) => (box, api, done) => {
     if (title) box.appendChild(h(`<div class="demo-title">${title}</div>`));
     const area = h('<div class="qa"></div>');
     box.appendChild(area);
@@ -229,14 +229,15 @@
         // при ошибке сразу показываем верный вариант и объясняем, почему верен он
         if (+b.dataset.j !== it.correct) { b.classList.add('wrong'); right.classList.add('right'); api.bad([it.why].filter(Boolean), { concise: true }); }
         else { okN++; b.classList.add('right'); api.good(5, 0, b, it.why); }
-        const last = i === items.length - 1;
-        if (last && continueOnCorrect && b === right) {
-          api.feedback(null);
-          done();
-          api.mainEl.click();
-          return;
+        if (keepCorrect) {
+          for (const option of area.querySelectorAll('.opt')) {
+            if (option !== right) option.hidden = true;
+          }
+          right.parentElement.classList.remove('grid2');
         }
-        api.foot({ label: last ? 'Дальше' : 'Следующий ▸', onClick: () => { api.feedback(null); if (last) { if (!continueOnCorrect) area.innerHTML = `<div class="conclusion">Готово! Верных ответов: ${okN} из ${items.length} ✅</div>`; done(); } else { i++; ask(); } } });
+        const last = i === items.length - 1;
+        if (last && keepCorrect) { done(); return; }
+        api.foot({ label: last ? 'Дальше' : 'Следующий ▸', onClick: () => { api.feedback(null); if (last) { area.innerHTML = `<div class="conclusion">Готово! Верных ответов: ${okN} из ${items.length} ✅</div>`; done(); } else { i++; ask(); } } });
       }));
     };
     ask();
