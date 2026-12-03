@@ -1028,7 +1028,7 @@ button, [role="button"], .sent { touch-action: manipulation; }
 .trail-bracket:not(:empty) { margin-left: .12em; }
 .entered-comma.after-bracket { margin-left: .06em; }
 
-.l-obj { border: 0; height: 2.6px; background: repeating-linear-gradient(to right, var(--violet) 0 5px, transparent 5px 8px); }
+.l-obj { border: 0; height: 2.6px; background: linear-gradient(to right, var(--violet) 0 5px, transparent 5px) repeat-x 0 0 / 8px 100%; }
 .oc-circ::after {
   left: 13%; right: 13%; height: 3px; margin-top: -1.5px; border: 0;
   background: linear-gradient(var(--violet), var(--violet)) left center / 56% 2px no-repeat,

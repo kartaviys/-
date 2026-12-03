@@ -263,9 +263,28 @@ const Markup = (() => {
     alignPatterns() {
       const sr = this.sentEl.getBoundingClientRect();
       if (!sr.width) return;
-      this.sentEl.querySelectorAll('.ln.l-def, .ln.l-circ, .ln.l-obj').forEach((el) => {
+      this.sentEl.querySelectorAll('.ln.l-def, .ln.l-circ').forEach((el) => {
         el.style.backgroundPositionX = `${-(el.getBoundingClientRect().left - sr.left)}px`;
       });
+      // Под одним дополнением укладываем целые штрихи, даже если линия состоит из нескольких элементов.
+      const groups = [];
+      for (const line of this.sentEl.querySelectorAll('.l-obj')) {
+        const rect = line.getBoundingClientRect();
+        const group = groups.at(-1), last = group?.at(-1)?.rect;
+        if (last && Math.abs(last.top - rect.top) < 1 && Math.abs(last.right - rect.left) < 1) {
+          group.push({ line, rect });
+        } else groups.push([{ line, rect }]);
+      }
+      for (const group of groups) {
+        const left = group[0].rect.left, right = group.at(-1).rect.right;
+        const width = right - left;
+        const count = Math.max(1, Math.floor((width + 3) / 8));
+        const inset = Math.max(0, (width - (count * 8 - 3)) / 2);
+        for (const { line, rect } of group) {
+          line.style.backgroundPositionX = `${left + inset - rect.left}px`;
+          line.style.clipPath = `inset(0 ${Math.max(0, rect.right - right + inset)}px 0 ${Math.max(0, left + inset - rect.left)}px)`;
+        }
+      }
     }
 
     drawArrows() {
