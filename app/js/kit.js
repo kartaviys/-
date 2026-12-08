@@ -306,7 +306,7 @@
   };
 
   /* Ввод ответа-цифр с разбором после */
-  const answerPh = (answer, explainHtml, { value = '', onInput = () => {}, digitsOnly = false } = {}) => (box, api, done) => {
+  const answerPh = (answer, explainHtml, { value = '', onInput = () => {}, digitsOnly = false, revealOnError = false } = {}) => (box, api, done) => {
     box.appendChild(h('<div class="answer-box"><label>Ответ:</label><input class="ans" inputmode="numeric" autocomplete="off" maxlength="10" placeholder="цифры"></div>'));
     const inp = box.querySelector('input');
     inp.value = value;
@@ -320,6 +320,12 @@
       const v = [...new Set(inp.value.replace(/\D/g, ''))].sort().join('');
       if (!v) return inp.focus();
       if (v === answer) { inp.disabled = true; api.good(tries ? 8 : 15, tries ? 3 : 6, inp, `Ответ <b>${answer}</b> — верно!`); App.confetti(80); show(); return; }
+      if (revealOnError) {
+        inp.disabled = true;
+        api.bad([`Верный ответ: ${answer}.`], { concise: true });
+        show();
+        return;
+      }
       tries++; api.bad(['Посмотри ещё раз на разбор выше.']);
       if (tries >= 2) api.foot({ label: 'Проверить', onClick: check, extraLabel: '👀 Ответ', onExtra: () => { inp.disabled = true; api.feedback('info', 'Разбор ниже 👇'); show(); } });
     };

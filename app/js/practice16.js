@@ -218,7 +218,7 @@
   const stages = [
     ['Выдели грамматические основы', 'Подлежащее — одной чертой, сказуемое — двумя. Разные основы выделяй разными цветами.', ['subj', 'pred']],
     ['Обведи в кружок сочинительные союзы', 'Чтобы обвести составной союз, проведи от первого слова к последнему.', ['ring']],
-    ['Обозначь однородные члены и части предложения', 'Подчеркни члены предложения. Кружок сам подстроится под линию. Чтобы соединить линию внутри оборота, проведи по всей фразе. Отметь границы частей или оборота.', ['subj', 'pred', 'obj', 'def', 'circ', 'hom', 'brk', 'bar', 'label', 'arrow', 'common']],
+    ['Обозначь однородные члены и части предложения', 'Подчеркни члены предложения. Отметь однородные члены предложения кружочками. Чтобы соединить линию внутри оборота, проведи по всей фразе. Отметь границы частей или оборота.', ['subj', 'pred', 'obj', 'def', 'circ', 'hom', 'brk', 'bar', 'label', 'arrow', 'common']],
     ['Расставь запятые', 'Нажимай на промежутки между словами. Если запятых нет, сразу проверь этап.', ['comma']],
   ];
   const same = (a, b) => a.length === b.length && a.every((v) => b.includes(v));
@@ -230,8 +230,20 @@
     body.appendChild(el);
     const draftKey = `variant${index}`;
     const initial = { sentence: 0, stage: 0, markings: [], rules: [], punctuationCorrect: false, response: '' };
-    const completed = !!api.S.done[16];
-    const state = api.draft(draftKey) || (completed ? { ...initial, stage: 7 } : initial);
+    const savedState = api.draft(draftKey) || initial;
+    const state = api.reviewing ? { ...M.clone(savedState), stage: 7 } : savedState;
+    // В старых разборах этого предложения у дополнения сохранялся кружок определения.
+    if (index === 4 && state.markings[3] && (state.sentence > 3 || state.stage >= 4)) {
+      const marks = state.markings[3];
+      const [day] = words(ex.keys[3].sent, 'суток');
+      const [previous] = words(ex.keys[3].sent, 'предыдущих');
+      if (marks.labels?.[day] === 'o:def') {
+        marks.labels[day] = 'o:obj';
+        marks.def = (marks.def || []).filter((word) => word !== day);
+        marks.obj = [...new Set([...(marks.obj || []), day])];
+      }
+      if (marks.labels?.[previous] === 'o:def') delete marks.labels[previous];
+    }
     let tries = 0, board;
     const save = () => api.saveDraft(draftKey, state);
     const current = () => ex.keys[state.sentence];
@@ -467,23 +479,24 @@
       extra.replaceChildren(result());
       const key = current();
       const form = h('<div class="reasons"></div>');
-      const gaps = key.questions.map(({ at }, i) => {
+      const questions = key.questions.map((question, savedIndex) => ({ ...question, savedIndex })).sort((a, b) => a.at - b.at);
+      const gaps = questions.map(({ at }, i) => {
         const gap = board.gapEls[at];
         gap.classList.add('reason-gap');
         gap.querySelector('.w').appendChild(h(`<span class="rs-gap" aria-hidden="true">${i + 1}</span>`));
         return gap;
       });
-      const selects = key.questions.map(({ code, at }, i) => {
+      const selects = questions.map(({ code, at, savedIndex }, i) => {
         const choices = 'DNRTAPS'.includes(code) ? ['D','N','R','T','A','P','S'] : ['I','G','F','M','H','B'];
         const caption = key.commas.includes(at) ? 'Почему здесь нужна запятая?' : 'Почему здесь нет запятой?';
         const row = h(`<label><span><b class="rs-gap">${i + 1}</b>${caption}</span><select class="rs-sel"><option value="">Выбери причину</option>${choices.map((value) => `<option value="${value}">${rules[value]}</option>`).join('')}</select></label>`);
         form.appendChild(row);
         const select = row.querySelector('select');
-        select.value = state.rules[i] || '';
+        select.value = state.rules[savedIndex] || '';
         select.addEventListener('focus', () => gaps.forEach((gap, j) => gap.classList.toggle('active', i === j)));
         gaps[i].addEventListener('click', () => select.focus());
         select.addEventListener('change', () => {
-          state.rules[i] = select.value;
+          state.rules[savedIndex] = select.value;
           api.feedback(null);
           save();
           setCheck();
@@ -493,10 +506,17 @@
       extra.appendChild(form);
       function setCheck() {
         api.foot({ label: 'Проверить', stable: true, enabled: selects.every((select) => select.value), onClick: () => {
-          const wrong = selects.findIndex((select, i) => select.value !== key.questions[i].code);
+          const wrong = selects.findIndex((select, i) => select.value !== questions[i].code);
           if (wrong >= 0) {
             api.bad([`Проверь объяснение для выделенного места №${wrong + 1} и попробуй ещё раз.`], { concise: true });
             gaps.forEach((gap, i) => gap.classList.toggle('active', i === wrong));
+            api.foot({ label: 'Исправить ответ', onClick: () => selects[wrong].focus(), extraLabel: 'Показать ответ', onExtra: revealReasons });
+            function revealReasons() {
+              selects.forEach((select, i) => { select.value = questions[i].code; select.disabled = true; });
+              api.feedback('info', 'Верные причины указаны под предложением.');
+              state.reasonsCorrect = false;
+              api.foot({ label: 'К разбору', onClick: () => { state.stage = 5; save(); api.feedback(null); showAnalysis(); } });
+            }
             return;
           }
           state.reasonsCorrect = true;
@@ -538,7 +558,20 @@
       const finished = state.stage === 7;
       panel.innerHTML = finished
         ? '<div class="ap-cur"><b>Разбор варианта</b><small>Выбери любое из пяти предложений.</small></div>'
-        : '<div class="ap-cur"><b>В каких предложениях нужна ровно одна запятая?</b><small>Запиши номера без пробелов и запятых.</small></div>';
+        : '<div class="ap-cur"><b>В каких предложениях нужна одна запятая?</b><small>Запиши номера без пробелов и запятых.</small></div>';
+      if (!finished) {
+        const list = h('<ol class="ex-list"></ol>');
+        ex.keys.forEach((key, i) => {
+          const item = h('<li></li>');
+          list.appendChild(item);
+          new M.Board(item, key.sent, { marks: state.markings[i], readOnly: true, romanBases: true, useLinks: true, editLinks: true, squareRingStarts: key.squareRings, separateBases: key.separateBases });
+        });
+        host.appendChild(list);
+        App.Kit.answerPh(ex.answer, '', { value: state.response, onInput: (value) => { state.response = value; save(); }, digitsOnly: true, revealOnError: true })(extra, api, () => {
+          state.stage = 7; save(); api.foot({ label: 'Дальше' });
+        });
+        return;
+      }
       const review = h('<div class="sentence-review" role="group" aria-label="Разобранные предложения"></div>');
       const reviewed = h('<div class="sentence-review-body"></div>');
       host.append(review, reviewed);
@@ -561,14 +594,8 @@
         reviewed.appendChild(explanation);
       }
       showReview(0);
-      if (finished) {
-        extra.appendChild(h(`<div class="explain card">Ответ: <b>${ex.answer}</b></div>`));
-        api.foot({ label: 'Дальше' });
-        return;
-      }
-      const done = () => { state.stage = 7; save(); };
-      const answer = App.Kit.answerPh(ex.answer, '', { value: state.response, onInput: (value) => { state.response = value; save(); }, digitsOnly: true });
-      answer(extra, api, done);
+      extra.appendChild(h(`<div class="explain card">Ответ: <b>${ex.answer}</b></div>`));
+      api.foot({ label: 'Дальше' });
     }
     show();
   }
