@@ -502,7 +502,7 @@ h3 { font-size: 1.05rem; margin: 1.2em 0 .5em; font-weight: 800; }
 .lbl-menu button { padding: 8px 10px; border-radius: 10px; background: var(--violet-ll); color: var(--violet-d); font-weight: 900; font-size: .85rem; }
 .lbl-menu button.del { background: var(--err-l); color: var(--err); }
 .g-lbl { color: #ea580c; font-size: .8rem; font-weight: 900; width: 30px; text-align: center; line-height: 1; }
-.g-ring { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; box-shadow: 0 0 0 2px #f97316; color: var(--ink); font-size: .85rem; font-weight: 800; }
+.g-ring { display: inline-grid; place-items: center; min-width: 24px; width: max-content; padding-inline: .25em; height: 24px; border-radius: 50%; box-shadow: 0 0 0 2px #f97316; color: var(--ink); font-size: .85rem; font-weight: 800; }
 .g-dashed { height: 0; border-bottom: 2.6px dashed var(--violet); }
 
 /* ===== Задание 17: теория блоками ===== */
@@ -1038,7 +1038,7 @@ button, [role="button"], .sent { touch-action: manipulation; }
   top: auto; bottom: calc((.9em + .86em) / .65 + .6em);
 }
 .compact-example .board { margin-bottom: 4px; padding-block: 6px; }
-.compact-example .sent { text-align: center; }
+.compact-example .sent { text-align: left; }
 .compact-example .sent :is(.tok,.gap) { padding-block: .68em; }
 .definition-table { width: 100%; table-layout: fixed; border-spacing: 7px; }
 .definition-table td {
@@ -1054,9 +1054,10 @@ button, [role="button"], .sent { touch-action: manipulation; }
 .definition-scheme svg { height: 18px; }
 .definition-scheme > div { justify-content: space-evenly; white-space: normal; }
 .definition-scheme > div > * { min-width: 0; text-align: center; }
-.kind-card .arc-scheme { display: grid; width: max-content; max-width: 100%; gap: 0; color: #a73933; }
-.kind-card .arc-scheme svg { width: 100%; }
+.kind-card .arc-scheme { display: grid; width: max-content; max-width: 100%; gap: 0; align-self: flex-start; justify-items: start; color: #ea580c; }
+.kind-card .arc-scheme svg { display: block; width: 100%; height: 1.3em; }
 .kind-card .arc-scheme code { color: inherit; white-space: nowrap; }
+.c-right .cm.definition-comma { color: #c52632; }
 .memo16 .memo-h.yellow { color: #a73933; }
 .reason-gap .w { background: #ffdf80; border-radius: 4px; min-height: .65em; }
 .reason-gap.active .w { outline: 2px solid #9f5b00; }

@@ -315,9 +315,14 @@ const Markup = (() => {
         const marker = headed.has(b) ? '' : ` marker-end="url(#${mid})"`;
         headed.add(b);
         const f = (n) => n.toFixed(1);
-        if (shared || this.marks.arc || bend) {
-          const apex = Math.min(y1, y2) - (this.marks.arc ? 23 : 16);
-          const offset = (bend || (Math.abs(x1 - x2) < 12 ? -1 : 0)) * 17;
+        if (bend === 'side') {
+          const side = Math.max(5, Math.min(ra.left, rb.left) - br.left - 12);
+          const sy = ra.top - br.top - 4, ey = rb.top - br.top - 4;
+          h += `<path d="M${f(x1)},${f(sy)} Q${f(x1)},${f(sy-8)} ${f(side)},${f(sy-8)} L${f(side)},${f(ey-5)} Q${f(side)},${f(ey)} ${f(rb.left-br.left)},${f(ey)}"${marker}${cls}/>`;
+          mx = Math.max(24, side + 16); my = (sy + ey) / 2;
+        } else if (shared || this.marks.arc || bend) {
+          const apex = Math.min(y1, y2) - (bend === 'lower' ? 7 : this.marks.arc ? 23 : 16);
+          const offset = ((bend === 'lower' ? -1 : bend) || (Math.abs(x1 - x2) < 12 ? -1 : 0)) * 17;
           const c1 = x1 + offset, c2 = x2 + offset;
           h += `<path d="M${f(x1)},${f(y1)} C${f(c1)},${f(apex)} ${f(c2)},${f(apex)} ${f(x2)},${f(y2)}"${marker}${cls}/>`;
           mx = (x1 + x2 + 3 * (c1 + c2)) / 8; my = (y1 + y2 + 6 * apex) / 8;
@@ -338,17 +343,21 @@ const Markup = (() => {
       }
       // Одна обводка с одинаковыми отступами и толщиной на всех сторонах.
       const padding = (parseFloat(getComputedStyle(this.sentEl).fontSize) || 18) * .15;
+      const svgRect = this.svg.getBoundingClientRect();
       for (const group of this.ringGroups()) {
         const squared = this.marks.squareRings.includes(group[0]) || this.squareRingStarts.includes(group[0]);
         const rows = [];
         for (const word of group) {
-          const rect = this.wordEls[word].querySelector('.w').getBoundingClientRect();
+          const wordEl = this.wordEls[word].querySelector('.w');
+          const range = document.createRange();
+          range.selectNodeContents([...wordEl.childNodes].find((node) => node.nodeType === Node.TEXT_NODE));
+          const rect = range.getBoundingClientRect();
           const row = rows.at(-1);
           if (row && Math.abs(row.top - rect.top) < 4) row.right = rect.right;
           else rows.push({ left: rect.left, right: rect.right, top: rect.top, height: rect.height });
         }
         for (const row of rows) {
-          const x = row.left - br.left - padding, y = row.top - br.top - padding;
+          const x = row.left - svgRect.left - padding, y = row.top - svgRect.top - padding;
           const w = row.right - row.left + padding * 2, height = row.height + padding * 2;
           h += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${height.toFixed(1)}" rx="${squared ? 4 : height / 2}" class="ring-oval${squared ? ' square' : ''}"/>`;
         }
