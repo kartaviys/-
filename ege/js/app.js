@@ -506,9 +506,24 @@ const App = (() => {
   const PRACTICE_RE = /Practice16\(|choicePh\(|sortPh\(|commaPh\(|answerPh\(|reasonAnswer\(|api\.good\(/;
   const kindOf = (f) => f.kind || (/Упражнение|Практика|Тренировка/.test(f.block || '') || PRACTICE_RE.test(String(f)) ? 'practice' : 'theory');
 
-  function openLesson(n) {
+  function openLesson(n, mode) {
+    if (n === 16 && S.done[n] && !mode) {
+      const continuing = !!S.replay16;
+      const dialog = modal(`<h2>Задание 16 пройдено</h2>
+        <button class="btn primary" data-mode="review">Посмотреть разбор</button>
+        ${continuing ? '<button class="btn ghost" data-mode="resume">Продолжить тренировку</button>' : ''}
+        <button class="btn ghost" data-mode="restart">Начать заново</button>`);
+      dialog.el.querySelectorAll('[data-mode]').forEach((button) => button.onclick = () => {
+        dialog.close();
+        openLesson(n, button.dataset.mode);
+      });
+      return;
+    }
+    if (mode === 'restart') { S.replay16 = { drafts: {}, progress: 0 }; save(); }
+    const replay = mode === 'restart' || mode === 'resume' ? S.replay16 : null;
+    const completed = !!S.done[n] && !replay;
     const L = LESSONS[n];
-    const reviewing = !!S.done[n] && (n === 16 || Object.keys(S.drafts[n] || {}).length > 0);
+    const reviewing = completed && (n === 16 || Object.keys(S.drafts[n] || {}).length > 0);
     const root = $('#lesson');
     root.innerHTML = `<div class="l-head">
         <button class="l-close" aria-label="Закрыть">✕</button>
@@ -574,10 +589,11 @@ const App = (() => {
     };
 
     const api = {
-      ctx, S, mainEl: main,
-      draft(key) { return S.drafts[n]?.[key]; },
+      ctx, S, reviewing, mainEl: main,
+      draft(key) { return (replay ? replay.drafts : S.drafts[n])?.[key]; },
       saveDraft(key, value) {
-        (S.drafts[n] ||= {})[key] = value;
+        const drafts = replay ? replay.drafts : (S.drafts[n] ||= {});
+        drafts[key] = value;
         save();
       },
       next: () => show(idx + 1),
@@ -625,6 +641,7 @@ const App = (() => {
       fly: (anchor, xp) => { const gx = reward(xp, 0, { quiet: true }); ctx.xp += gx; pending += gx; return gx; },
       finish(stars) {
         if (reviewing) return { first: false, bonusXp: 0, bonusCoins: 0 };
+        if (replay) { S.drafts[n] = replay.drafts; delete S.replay16; }
         const beforeLevel = levelInfo().lvl;
         const first = !S.done[n];
         const prev = S.done[n] || { stars: 0, times: 0 };
@@ -684,6 +701,7 @@ const App = (() => {
       stash();
       idx = i;
       maxIdx = Math.max(maxIdx, i);
+      if (replay && i > replay.progress && i < total) { replay.progress = i; save(); }
       if (!S.done[n] && i > (S.prog[n] || 0) && i < total) { S.prog[n] = i; save(); }
       const c = cache.get(i);
       if (c) { cache.delete(i); restore(c); }
@@ -703,9 +721,9 @@ const App = (() => {
         }
       }
       segs.forEach((sg, k) => { const r = runs[k]; sg.firstChild.style.width = Math.max(0, Math.min(1, (i - r.from) / r.n)) * 100 + '%'; });
-      const completed = S.done[n] ? blocks.length : blocks.filter((b) => b.end <= maxIdx).length;
+      const completedBlocks = S.done[n] && !replay ? blocks.length : blocks.filter((b) => b.end <= maxIdx).length;
       kindLabel.textContent = i === total ? '' : kinds[i] === 'practice' ? 'Практика' : 'Теория';
-      counter.textContent = `Пройдено ${completed}/${blocks.length}`;
+      counter.textContent = `Пройдено ${completedBlocks}/${blocks.length}`;
       back.disabled = i === 0;
       fwd.classList.toggle('hidden', i >= maxIdx);
       drawCombo();
@@ -729,7 +747,7 @@ const App = (() => {
     }
     // оглавление: можно перейти к любому уже открытому слайду
     function toc() {
-      const open = S.done[n] ? total : maxIdx;
+      const open = completed ? total : maxIdx;
       const m = modal(`<h2>Оглавление</h2><div class="toc">${blocks.map(({ name, start: first, end }) => {
         const types = kinds.slice(first, end);
         const pr = types.includes('practice'), th = types.includes('theory');
@@ -745,10 +763,16 @@ const App = (() => {
       if (idx === 0 || idx >= total) close();
       else ask('Выйти из задания? Мы запомним, где ты остановился — сможешь продолжить.', 'Выйти', close);
     };
-    const saved = S.prog[n] || 0;
+    const saved = replay ? replay.progress : S.prog[n] || 0;
+    if (mode === 'review') { maxIdx = total; show(L.slides.findIndex((slide) => slide.block === 'Упражнение 1/10')); return; }
+    if (mode === 'resume') { maxIdx = saved; show(saved); return; }
     if (saved > 0 && !S.done[n]) {
       show(0);
       const m = modal(`<div class="center"><div class="big-emoji">📍</div><h2>Продолжим?</h2><p>Ты уже прошёл <b>${saved} из ${total}</b> шагов этого задания${blockOf(saved) ? ` и остановился на блоке «${blockOf(saved)}»` : ''}.</p><button class="btn primary go-on">Продолжить 🚀</button><button class="btn ghost" data-close>Начать сначала</button></div>`);
+      if (n === 16) m.el.querySelector('[data-close].btn').addEventListener('click', () => {
+        delete S.drafts[n]; delete S.prog[n]; save();
+        openLesson(n);
+      });
       m.el.querySelector('.go-on').addEventListener('click', () => { m.close(); maxIdx = saved; show(saved); });
     } else show(0);
   }
