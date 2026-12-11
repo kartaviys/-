@@ -315,7 +315,7 @@ const App = (() => {
       }
       wrap.appendChild(h(`<div class="gsign ${reached ? 'reached' : 'locked'} ${full ? 'full' : ''}" style="top:${yStart}px">
           <span class="gs-e">${full ? '✅' : reached ? g.e : '🔒'}</span>
-          <span class="gs-t"><small>Глава ${gi + 1} · ${g.label}</small><b>${g.name}</b></span>
+          <span class="gs-t"><b>${g.name}</b></span>
           <span class="gs-n">${n}/${tasks.length}</span>
         </div>`));
     });
@@ -334,7 +334,7 @@ const App = (() => {
           ${!ready && !isDone ? '<span class="st-lock">🔒</span>' : ''}
           ${isCur ? '<span class="st-avatar">📍</span>' : ''}
           ${isExamTask(n) ? `<span class="st-pts">${PTS[n]} ${plural(PTS[n])}</span>` : ''}
-          <span class="st-label">${isCastle ? '27 · ' : ''}${TASKS[n]}${stars ? `<em>${stars}</em>` : ''}${!isDone && ready && S.prog[n] && LESSONS[n] ? `<em class="st-pct">${Math.round((S.prog[n] / (LESSONS[n].slides.length - 1)) * 100)}%</em>` : ''}</span>
+          <span class="st-label">${isCastle ? '27 · ' : ''}${TASKS[n]}${stars ? `<em>${stars}</em>` : ''}${!isDone && ready && (S.slideDone?.[n]?.length || S.prog[n]) && LESSONS[n] ? `<em class="st-pct">${Math.round(((S.slideDone?.[n]?.length ?? S.prog[n]) / (LESSONS[n].slides.length - 1)) * 100)}%</em>` : ''}</span>
         </button>`);
       st.addEventListener('click', () => openStation(n));
       wrap.appendChild(st);
@@ -525,6 +525,7 @@ const App = (() => {
     const L = LESSONS[n];
     const reviewing = completed && (n === 16 || Object.keys(S.drafts[n] || {}).length > 0);
     const root = $('#lesson');
+    root.dataset.task = n;
     root.innerHTML = `<div class="l-head">
         <button class="l-close" aria-label="Закрыть">✕</button>
         <button class="l-back" aria-label="Назад">‹</button>
@@ -561,7 +562,17 @@ const App = (() => {
     kinds.forEach((k, i) => { if (i === total) return; if (runs.length && runs[runs.length - 1].k === k) runs[runs.length - 1].n++; else runs.push({ k, from: i, n: 1 }); });
     progEl.innerHTML = runs.map((r) => `<span class="lp-seg ${r.k}" style="flex:${r.n}" title="${r.k === 'practice' ? 'Практика' : 'Теория'}"><i></i></span>`).join('');
     const segs = [...progEl.querySelectorAll('.lp-seg')];
-    let idx = 0, shownXp = 0, maxIdx = 0;
+    let idx = 0, shownXp = 0;
+    const storage = replay || S;
+    const visited = (storage.slideDone ||= {});
+    const resumeAt = replay ? replay.progress : S.prog[n] || 0;
+    const passed = new Set(visited[n] || Array.from({ length: completed ? total : resumeAt }, (_, i) => i));
+    const draftKeys = new Map();
+    const resetSlides = (storage.resetSlides ||= {});
+    function remember() {
+      visited[n] = [...passed];
+      save();
+    }
     const cache = new Map();
     // счётчик копилки догоняет реальный опыт, когда долетают искры
     const bankTo = (v) => {
@@ -589,14 +600,33 @@ const App = (() => {
     };
 
     const api = {
-      ctx, S, reviewing, mainEl: main,
-      draft(key) { return (replay ? replay.drafts : S.drafts[n])?.[key]; },
+      ctx, S, get reviewing() { return reviewing && !resetSlides[n]?.includes(idx); }, mainEl: main,
+      draft(key) {
+        if (!draftKeys.has(idx)) draftKeys.set(idx, new Set());
+        draftKeys.get(idx).add(key);
+        return (replay ? replay.drafts : S.drafts[n])?.[key];
+      },
       saveDraft(key, value) {
         const drafts = replay ? replay.drafts : (S.drafts[n] ||= {});
         drafts[key] = value;
         save();
       },
-      next: () => show(idx + 1),
+      next() {
+        if (idx >= total) { close(); return; }
+        const newlyPassed = !passed.has(idx);
+        passed.add(idx);
+        remember();
+        const block = blocks.find(({ start, end }) => start <= idx && idx < end);
+        if (newlyPassed && !completed && block && !awarded.has(block.name) && L.slides.slice(block.start, block.end).every((_, j) => passed.has(block.start + j))) {
+          awarded.add(block.name);
+          flush(block.name === 'Задание' ? 0 : 10);
+        }
+        if (newlyPassed && !completed && passed.size === total) { show(total); return; }
+        if (idx + 1 === total && !completed && passed.size < total) {
+          show(L.slides.findIndex((_, j) => !passed.has(j)));
+          toast('Продолжим с первого непройденного слайда');
+        } else show(idx + 1);
+      },
       foot({ label = 'Дальше', enabled = true, onClick = api.next, extraLabel = null, onExtra = null, stable = false } = {}) {
         main.textContent = label;
         main.disabled = !enabled;
@@ -641,7 +671,7 @@ const App = (() => {
       fly: (anchor, xp) => { const gx = reward(xp, 0, { quiet: true }); ctx.xp += gx; pending += gx; return gx; },
       finish(stars) {
         if (reviewing) return { first: false, bonusXp: 0, bonusCoins: 0 };
-        if (replay) { S.drafts[n] = replay.drafts; delete S.replay16; }
+        if (replay) { S.drafts[n] = replay.drafts; (S.slideDone ||= {})[n] = [...passed]; delete S.resetSlides?.[n]; delete S.replay16; }
         const beforeLevel = levelInfo().lvl;
         const first = !S.done[n];
         const prev = S.done[n] || { stars: 0, times: 0 };
@@ -688,21 +718,13 @@ const App = (() => {
     }
 
     function show(i) {
-      const prev = idx;
       if (i >= L.slides.length) return close();
-      // блок пройден: накопленный опыт + бонус улетают в копилку (за вводный блок без теории — ничего)
-      const pb = blockOf(prev), nb = blockOf(i);
-      let adAfter = false;
-      if (!reviewing && i > prev && pb && pb !== nb && !awarded.has(pb)) {
-        awarded.add(pb);
-        flush(pb === 'Задание' ? 0 : 10);
-        if (pb !== 'Задание') { S.blocks = (S.blocks || 0) + 1; adAfter = shouldAd(); }
-      }
       stash();
       idx = i;
-      maxIdx = Math.max(maxIdx, i);
-      if (replay && i > replay.progress && i < total) { replay.progress = i; save(); }
-      if (!S.done[n] && i > (S.prog[n] || 0) && i < total) { S.prog[n] = i; save(); }
+      if (i < total && (replay || !completed)) {
+        if (replay) replay.progress = i; else S.prog[n] = i;
+        remember();
+      }
       const c = cache.get(i);
       if (c) { cache.delete(i); restore(c); }
       else {
@@ -720,22 +742,13 @@ const App = (() => {
           earnedKeys = 0;
         }
       }
-      segs.forEach((sg, k) => { const r = runs[k]; sg.firstChild.style.width = Math.max(0, Math.min(1, (i - r.from) / r.n)) * 100 + '%'; });
-      const completedBlocks = S.done[n] && !replay ? blocks.length : blocks.filter((b) => b.end <= maxIdx).length;
+      segs.forEach((sg, k) => { const r = runs[k]; sg.firstChild.style.width = kinds.slice(r.from, r.from + r.n).filter((_, j) => passed.has(r.from + j)).length / r.n * 100 + '%'; });
+      const completedBlocks = blocks.filter((b) => kinds.slice(b.start, b.end).every((_, j) => passed.has(b.start + j))).length;
       kindLabel.textContent = i === total ? '' : kinds[i] === 'practice' ? 'Практика' : 'Теория';
       counter.textContent = `Пройдено ${completedBlocks}/${blocks.length}`;
       back.disabled = i === 0;
-      fwd.classList.toggle('hidden', i >= maxIdx);
+      fwd.classList.toggle('hidden', i >= total - 1);
       drawCombo();
-      if (adAfter) setTimeout(() => App.proAd && App.proAd(), 500);
-    }
-    // реклама PRO — изредка, после пройденного блока
-    function shouldAd() {
-      if (!App.proAd || S.blocks < 3) return false;
-      if (Date.now() - (S.lastAd || 0) < 40 * 60 * 1000) return false;
-      if (S.blocks % 4 !== 3) return false;
-      S.lastAd = Date.now(); save();
-      return true;
     }
     function close() {
       root.classList.add('hidden');
@@ -745,35 +758,49 @@ const App = (() => {
       if (pendingLevel) { const l = pendingLevel; pendingLevel = 0; setTimeout(() => levelUp(l), 400); }
       pendingToasts.splice(0).forEach((m, k) => setTimeout(() => toast(m, 'achv'), 1200 + k * 2600));
     }
-    // оглавление: можно перейти к любому уже открытому слайду
     function toc() {
-      const open = completed ? total : maxIdx;
-      const m = modal(`<h2>Оглавление</h2><div class="toc">${blocks.map(({ name, start: first, end }) => {
-        const types = kinds.slice(first, end);
-        const pr = types.includes('practice'), th = types.includes('theory');
-        const st = (first <= idx && idx < end) ? 'cur' : first <= open ? 'open' : 'lock';
-        return `<button class="toc-i ${st}" data-i="${first}" ${st === 'lock' ? 'disabled' : ''}><span class="toc-k">${pr ? '✍️' : '📖'}</span><span class="toc-t">${name}<small>${pr && th ? 'теория + практика' : pr ? 'практика' : 'теория'}</small></span><span class="toc-s">${st === 'lock' ? '🔒' : st === 'cur' ? '📍' : first < maxIdx ? '✓' : ''}</span></button>`;
-      }).join('')}</div><button class="btn ghost" data-close>Закрыть</button>`, { cls: 'wide' });
-      m.el.querySelectorAll('.toc-i:not([disabled])').forEach((b) => b.addEventListener('click', () => { m.close(); const i = +b.dataset.i; if (i !== idx) { maxIdx = Math.max(maxIdx, open); show(i); } }));
+      const rows = blocks.flatMap(({ name, start, end }) => L.slides.slice(start, end).map((_, j) => {
+        const i = start + j;
+        const title = end - start > 1 ? `${name} · ${j + 1}/${end - start}` : name;
+        return `<button class="toc-i ${i === idx ? 'cur' : 'open'}" data-i="${i}"><span class="toc-k">${kinds[i] === 'practice' ? '✍️' : '📖'}</span><span class="toc-t">${title}</span><span class="toc-s">${i === idx ? '📍' : passed.has(i) ? '✓' : ''}</span></button>`;
+      }));
+      const reset = idx < total ? '<button class="btn ghost reset-slide">Пройти текущий слайд заново</button>' : '';
+      const m = modal(`<h2>Оглавление</h2>${reset}<div class="toc">${rows.join('')}</div><button class="btn ghost" data-close>Закрыть</button>`, { cls: 'wide' });
+      m.el.querySelectorAll('.toc-i').forEach((b) => b.onclick = () => { m.close(); if (+b.dataset.i !== idx) show(+b.dataset.i); });
+      const button = m.el.querySelector('.reset-slide');
+      if (button) button.onclick = () => {
+        m.close();
+        ask('Сбросить ответы только на текущем слайде?', 'Пройти заново', () => {
+          const drafts = replay ? replay.drafts : S.drafts[n];
+          for (const key of draftKeys.get(idx) || []) if (drafts) delete drafts[key];
+          resetSlides[n] = [...new Set([...(resetSlides[n] || []), idx])];
+          passed.delete(idx);
+          remember();
+          body.replaceChildren();
+          cache.delete(idx);
+          show(idx);
+        });
+      };
     }
     back.onclick = () => { if (idx > 0) show(idx - 1); };
-    fwd.onclick = () => { if (idx < maxIdx) show(idx + 1); };
+    fwd.onclick = () => { if (idx < total - 1) show(idx + 1); };
     $('.l-toc', root).onclick = toc;
     $('.l-close', root).onclick = () => {
       if (idx === 0 || idx >= total) close();
       else ask('Выйти из задания? Мы запомним, где ты остановился — сможешь продолжить.', 'Выйти', close);
     };
     const saved = replay ? replay.progress : S.prog[n] || 0;
-    if (mode === 'review') { maxIdx = total; show(L.slides.findIndex((slide) => slide.block === 'Упражнение 1/10')); return; }
-    if (mode === 'resume') { maxIdx = saved; show(saved); return; }
+    if (mode === 'review') { show(L.slides.findIndex((slide) => slide.block === 'Упражнение 1/10')); return; }
+    if (mode === 'resume') { show(saved); return; }
     if (saved > 0 && !S.done[n]) {
       show(0);
-      const m = modal(`<div class="center"><div class="big-emoji">📍</div><h2>Продолжим?</h2><p>Ты уже прошёл <b>${saved} из ${total}</b> шагов этого задания${blockOf(saved) ? ` и остановился на блоке «${blockOf(saved)}»` : ''}.</p><button class="btn primary go-on">Продолжить 🚀</button><button class="btn ghost" data-close>Начать сначала</button></div>`);
+      S.prog[n] = saved; save();
+      const m = modal(`<div class="center"><div class="big-emoji">📍</div><h2>Продолжим?</h2><p>Пройдено слайдов: <b>${passed.size} из ${total}</b>. Ты остановился на слайде «${blockOf(saved) || saved + 1}».</p><button class="btn primary go-on">Продолжить 🚀</button><button class="btn ghost" data-close>Начать сначала</button></div>`);
       if (n === 16) m.el.querySelector('[data-close].btn').addEventListener('click', () => {
-        delete S.drafts[n]; delete S.prog[n]; save();
+        delete S.drafts[n]; delete S.prog[n]; delete visited[n]; delete resetSlides[n]; save();
         openLesson(n);
       });
-      m.el.querySelector('.go-on').addEventListener('click', () => { m.close(); maxIdx = saved; show(saved); });
+      m.el.querySelector('.go-on').addEventListener('click', () => { m.close(); show(saved); });
     } else show(0);
   }
 
