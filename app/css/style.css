@@ -1069,3 +1069,15 @@ button, [role="button"], .sent { touch-action: manipulation; }
 .memo16 .cmp > div { min-width: 0; overflow-wrap: anywhere; }
 .memo16 ul { padding-inline-start: 1.1em; }
 @media (max-width: 380px) { .memo16 .cmp { grid-template-columns: 1fr; } }
+
+.tok .lbl.compact-common { width: 6.5em; white-space: normal; text-align: center; line-height: 1; }
+.kind-card .arc-scheme { margin-inline: 0 auto; align-self: flex-start; }
+.kind-card .arc-scheme code { display: grid; grid-template-columns: repeat(2, 4ch); text-align: center; }
+.kind-card .arc-scheme svg { grid-column: 1 / -1; }
+.kind-card .arc-scheme code span { position: relative; }
+.kind-card .arc-scheme code span::after { position: absolute; content: ','; }
+.kind-card .arc-scheme code span:last-child::after { content: '.'; }
+.sentence-nav { display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; margin: .5rem 0; }
+.sentence-nav button { min-height: 40px; }
+.ref-source { margin-block: 1rem; }
+.ref-source summary { cursor: pointer; font-weight: bold; }
