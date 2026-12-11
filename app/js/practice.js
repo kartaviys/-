@@ -171,6 +171,12 @@
         extra.insertAdjacentHTML('beforeend', `<div class="explain card"><div class="ans-big">Ответ: <b>${ex.answer}</b></div>
           ${ex.imgs.length ? `<h3>Разметка преподавателя</h3><div class="ref-imgs">${ex.imgs.map((src) => `<button class="ref-img"><img src="${src}" alt="Эталонная разметка" loading="lazy"><span>🔍 крупнее</span></button>`).join('')}</div>` : ''}
           <h3>Разбор</h3>${ex.explain.map((x) => `<p>${x}</p>`).join('')}</div>`);
+        const source = ex.imgs[0]?.match(/t(19|21)_(\d+)/);
+        if (source) {
+          const number = Number(source[2]);
+          const page = source[1] === '19' ? (number <= 7 ? 3 : 4) : (number <= 2 ? 4 : number <= 5 ? 5 : number <= 8 ? 6 : 7);
+          extra.querySelector('.ref-imgs').after(h(`<a href="assets/punctuation.pdf#page=${page}" target="_blank" rel="noopener">Открыть PDF · страница ${page}</a>`));
+        }
         extra.querySelectorAll('.ref-img').forEach((b) => b.addEventListener('click', () => App.openAlgo(b.querySelector('img').getAttribute('src'))));
         extra.querySelector('.explain').scrollIntoView({ behavior: 'smooth', block: 'start' });
         api.foot({ label: k < data.ex.length - 1 ? 'Следующее упражнение ▸' : 'Итоги' });

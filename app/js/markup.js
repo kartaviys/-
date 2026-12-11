@@ -202,9 +202,11 @@ const Markup = (() => {
           if (line) lb = m.labels[wi] = 'o:' + (line.t || line.k);
           else { delete m.labels[wi]; lb = ''; }
         }
-        const phrase = [m.phraseLabels[wi], m.common[wi]].filter(Boolean).join(' · ');
+        const common = m.common[wi] === COMMON_MEMBER ? 'общ. второст. ЧП' : m.common[wi];
+        const phrase = [m.phraseLabels[wi], common].filter(Boolean).join(' · ');
         t.querySelector('.lbl').innerHTML = (lb.startsWith('o:') ? `<span class="oc oc-${esc(lb.slice(2))}"></span>` : esc(lb)) +
           (phrase ? `<span class="phrase-label">${esc(phrase)}</span>` : '');
+        t.querySelector('.lbl').classList.toggle('compact-common', common === 'общ. второст. ЧП' || lb === 'общ. второст. ЧП');
         t.classList.toggle('has-lbl', !!lb || !!phrase);
         t.dataset.base = baseLabels[wi] || '';
         t.classList.toggle('roman-label', /^(?:I{1,3}|IV|VI?)$/.test(lb));
@@ -316,10 +318,12 @@ const Markup = (() => {
         headed.add(b);
         const f = (n) => n.toFixed(1);
         if (bend === 'side') {
-          const side = Math.max(5, Math.min(ra.left, rb.left) - br.left - 12);
-          const sy = ra.top - br.top - 4, ey = rb.top - br.top - 4;
-          h += `<path d="M${f(x1)},${f(sy)} Q${f(x1)},${f(sy-8)} ${f(side)},${f(sy-8)} L${f(side)},${f(ey-5)} Q${f(side)},${f(ey)} ${f(rb.left-br.left)},${f(ey)}"${marker}${cls}/>`;
-          mx = Math.max(24, side + 16); my = (sy + ey) / 2;
+          const nextWord = this.wordEls[b + 1]?.getBoundingClientRect() || rb;
+          const side = Math.min(br.width - 5, nextWord.right - br.left + 10);
+          const sy = y1, ey = y2;
+          const top = Math.max(3, Math.min(sy, ey) - 14);
+          h += `<path d="M${f(x1)},${f(sy)} Q${f(side)},${f(sy)} ${f(side)},${f(top + 5)} Q${f(side)},${f(top)} ${f(side-6)},${f(top)} L${f(x2+8)},${f(top)} Q${f(x2)},${f(top)} ${f(x2)},${f(ey)}"${marker}${cls}/>`;
+          mx = (side + x2) / 2; my = top + 2;
         } else if (shared || this.marks.arc || bend) {
           const apex = Math.min(y1, y2) - (bend === 'lower' ? 7 : this.marks.arc ? 23 : 16);
           const offset = ((bend === 'lower' ? -1 : bend) || (Math.abs(x1 - x2) < 12 ? -1 : 0)) * 17;
@@ -345,7 +349,8 @@ const Markup = (() => {
       const padding = (parseFloat(getComputedStyle(this.sentEl).fontSize) || 18) * .15;
       const svgRect = this.svg.getBoundingClientRect();
       for (const group of this.ringGroups()) {
-        const squared = this.marks.squareRings.includes(group[0]) || this.squareRingStarts.includes(group[0]);
+        const round = !!this.el.closest('#lesson[data-task="16"]');
+        const squared = !round && (this.marks.squareRings.includes(group[0]) || this.squareRingStarts.includes(group[0]));
         const rows = [];
         for (const word of group) {
           const wordEl = this.wordEls[word].querySelector('.w');
@@ -357,8 +362,10 @@ const Markup = (() => {
           else rows.push({ left: rect.left, right: rect.right, top: rect.top, height: rect.height });
         }
         for (const row of rows) {
-          const x = row.left - svgRect.left - padding, y = row.top - svgRect.top - padding;
-          const w = row.right - row.left + padding * 2, height = row.height + padding * 2;
+          const height = row.height + 2 * padding;
+          const width = row.right - row.left;
+          const w = round ? Math.max(height, width + 4 * padding) : width + 2 * padding;
+          const x = (row.left + row.right - w) / 2 - svgRect.left, y = row.top - svgRect.top - padding;
           h += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${height.toFixed(1)}" rx="${squared ? 4 : height / 2}" class="ring-oval${squared ? ' square' : ''}"/>`;
         }
       }
@@ -371,6 +378,11 @@ const Markup = (() => {
         const a = ea.querySelector('.w').getBoundingClientRect(), b = eb.querySelector('.w').getBoundingClientRect();
         if (Math.abs(a.top - b.top) > 10) continue;
         ea.querySelector('.lbl').style.left = ((a.left + b.right) / 2 - a.left) + 'px';
+      }
+      for (const label of this.el.querySelectorAll('.compact-common')) {
+        const box = label.getBoundingClientRect();
+        const shift = Math.max(0, br.left + 3 - box.left) - Math.max(0, box.right - br.right + 3);
+        if (shift) label.style.left = (parseFloat(getComputedStyle(label).left) + shift) + 'px';
       }
     }
 
@@ -612,7 +624,7 @@ const Markup = (() => {
       const g = this.gapEls[k], br = this.el.getBoundingClientRect(), r = g.getBoundingClientRect();
       const menu = document.createElement('div');
       menu.className = 'lbl-menu gap-menu';
-      menu.innerHTML = ['[', ']', '][', '(', ')', '{', '}'].map((c) => `<button data-c="${c}">${c}</button>`).join('') + (this.marks.gm[k] ? '<button data-c="" class="del">✕</button>' : '');
+      menu.innerHTML = ['[', ']', '(', ')', '{', '}'].map((c) => `<button data-c="${c}">${c}</button>`).join('') + (this.marks.gm[k] ? '<button data-c="" class="del">✕</button>' : '');
       menu.style.top = r.bottom - br.top + 4 + 'px';
       menu.style.left = Math.max(0, Math.min(br.width - 230, r.left - br.left - 40)) + 'px';
       menu.addEventListener('pointerdown', (e) => e.stopPropagation());
