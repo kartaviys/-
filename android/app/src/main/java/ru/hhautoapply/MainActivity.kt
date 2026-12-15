@@ -45,6 +45,10 @@ class MainActivity : ComponentActivity() {
 
         val box = vbox()
 
+        if (packageName.endsWith(".economy")) {
+            box.addView(label("Отдельная установка. Отключите автозапуск в старой версии. История, лимиты и список HR не переносятся. Перед отправкой проверьте, кому уже писали.", 14f))
+        }
+
         // ---------- 1. Нейросеть ----------
         box.addView(header("1. Ключ нейросети"))
         val keyField = android.widget.EditText(this).apply {

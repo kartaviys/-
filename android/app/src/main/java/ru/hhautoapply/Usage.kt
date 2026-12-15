@@ -12,7 +12,7 @@ import java.util.Locale
  * Хранится локально (SharedPreferences, ключ usage_ГГГГ-ММ-ДД).
  */
 object Usage {
-    data class Row(var calls: Long = 0, var input: Long = 0, var output: Long = 0, var cost: Double = 0.0)
+    data class Row(var calls: Long = 0, var input: Long = 0, var output: Long = 0, var cost: Double = 0.0, var cached: Long = 0)
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences("usage", Context.MODE_PRIVATE)
     private fun day(date: Date = Date()) = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date)
@@ -21,23 +21,23 @@ object Usage {
         val o = JSONObject(sp(ctx).getString("usage_$d", null) ?: "{}")
         return o.keys().asSequence().associateWith { k ->
             val r = o.getJSONObject(k)
-            Row(r.optLong("calls"), r.optLong("in"), r.optLong("out"), r.optDouble("cost", 0.0))
+            Row(r.optLong("calls"), r.optLong("in"), r.optLong("out"), r.optDouble("cost", 0.0), r.optLong("cached"))
         }.toMutableMap()
     }
 
     @Synchronized
-    fun add(ctx: Context, provider: String, input: Long, output: Long, cost: Double) {
+    fun add(ctx: Context, provider: String, input: Long, output: Long, cost: Double, cached: Long) {
         val d = day()
         val m = read(ctx, d)
         val r = m.getOrPut(provider) { Row() }
-        r.calls++; r.input += input; r.output += output; r.cost += cost
+        r.calls++; r.input += input; r.output += output; r.cost += cost; r.cached += cached
         val o = JSONObject()
-        for ((k, v) in m) o.put(k, JSONObject().put("calls", v.calls).put("in", v.input).put("out", v.output).put("cost", v.cost))
+        for ((k, v) in m) o.put(k, JSONObject().put("calls", v.calls).put("in", v.input).put("out", v.output).put("cost", v.cost).put("cached", v.cached))
         sp(ctx).edit().putString("usage_$d", o.toString()).apply()
     }
 
     fun total(ctx: Context, d: String = day()): Row = read(ctx, d).values.fold(Row()) { acc, r ->
-        acc.calls += r.calls; acc.input += r.input; acc.output += r.output; acc.cost += r.cost; acc
+        acc.calls += r.calls; acc.input += r.input; acc.output += r.output; acc.cached += r.cached; acc.cost += r.cost; acc
     }
 
     fun todayCost(ctx: Context) = total(ctx).cost
@@ -48,7 +48,7 @@ object Usage {
         val acc = Row()
         repeat(n) {
             val r = total(ctx, day(cal.time))
-            acc.calls += r.calls; acc.input += r.input; acc.output += r.output; acc.cost += r.cost
+            acc.calls += r.calls; acc.input += r.input; acc.output += r.output; acc.cached += r.cached; acc.cost += r.cost
             cal.add(Calendar.DAY_OF_MONTH, -1)
         }
         return acc
@@ -79,7 +79,7 @@ object Usage {
                 val t = total(ctx, d)
                 sb.append("$d — ${money(t.cost)}\n")
                 for ((p, r) in m) {
-                    sb.append("   $p: ${r.calls} запр., вход ${tokens(r.input)}, выход ${tokens(r.output)} ≈ ${money(r.cost)}\n")
+                    sb.append("   $p: ${r.calls} запр., вход ${tokens(r.input)} (кэш ${tokens(r.cached)}), выход ${tokens(r.output)} ≈ ${money(r.cost)}\n")
                 }
             }
             cal.add(Calendar.DAY_OF_MONTH, -1)
@@ -88,9 +88,8 @@ object Usage {
         val mo = lastDays(ctx, 30)
         sb.append("\nЗа 7 дней: ${money(w.cost)} (${tokens(w.input + w.output)} токенов)\n")
         sb.append("За 30 дней: ${money(mo.cost)} (${tokens(mo.input + mo.output)} токенов)\n")
-        sb.append("\nЦены (за 1M токенов): Claude Haiku 5.5 — $0.10 вход / $0.50 выход; DeepSeek — ≈$0.28 / $0.42. " +
-            "Своя модель — по ценам из настроек (локальная — бесплатно). " +
-            "Это оценка по ответам API; точная сумма — в кабинете провайдера.")
+        sb.append("\nDeepSeek Flash и V4 Pro — оценка по времени запроса (UTC) и попаданиям в кэш, без учёта праздников КНР. " +
+            "Своя модель — по ценам из настроек. Фактические суммы смотрите в кабинете провайдера.")
         return sb.toString().ifBlank { "Расходов пока нет." }
     }
 }

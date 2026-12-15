@@ -423,7 +423,7 @@ object AgentEngine {
     /** LinkedIn-агент: поиск (Easy Apply) → вакансия → письмо → шаги Easy Apply. Отдельные лимиты и паузы. */
     private suspend fun runLinkedIn(ctx: Context, a: BrowserAgent, llm: Llm): String = Db(ctx).use { db ->
         val limit = Prefs.int(ctx, "linkedin_limit").coerceAtLeast(1)
-        val dailyCap = Prefs.int(ctx, "linkedin_daily_limit").coerceAtLeast(1)
+        val dailyCap = Prefs.int(ctx, "linkedin_daily_limit").coerceIn(1, 30)
         val exclude = Prefs.list(ctx, "title_exclude")
         val include = Prefs.list(ctx, "title_include")
         var done = 0
@@ -497,14 +497,24 @@ object AgentEngine {
                     continue
                 }
                 val lang = Text.detectLanguage("$title $desc").also { resumeLang = it }
-                status.value = "LinkedIn: пишу письмо — «$title»"
-                val letter = try { letterFor(ctx, llm, title, company, desc, lang) } catch (e: StopSessionException) { throw e } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                    RunLog.add(ctx, "  ! письмо не сгенерировано: ${e.message}")
-                    Timing.end(ctx, false)
-                    continue
+                val letter = ApplicationLetter {
+                    status.value = "LinkedIn: пишу письмо — «$title»"
+                    letterFor(ctx, llm, title, company, desc, lang)
                 }
-                val outcome = a.liApply(v.id, AgentGoal(title, company, letter, lang), needConfirm(ctx, "linkedin")) {
-                    db.record(id, title, company, url, url, lang, "needs_review", "linkedin_agent", letter)
+                val outcome = try {
+                    if (!llm.economy) letter.get()
+                    a.liApply(v.id, AgentGoal(title, company, letter.text, lang), needConfirm(ctx, "linkedin"), letter) {
+                        db.record(id, title, company, url, url, lang, "needs_review", "linkedin_agent", letter.text)
+                    }
+                } catch (e: StopSessionException) { throw e }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) {
+                    // Если сбой произошёл после фиксации попытки, не затираем неопределённый статус.
+                    if (db.status(id) == "needs_review") BrowserAgent.LiApply.PENDING
+                    else {
+                        RunLog.add(ctx, "LinkedIn: ошибка отклика — ${e.message}")
+                        BrowserAgent.LiApply.FAILED
+                    }
                 }
                 if (outcome == BrowserAgent.LiApply.ALREADY) {
                     alreadySent(v, url)
@@ -522,7 +532,7 @@ object AgentEngine {
                     BrowserAgent.LiApply.SKIPPED -> "manual"
                     else -> "failed"
                 }
-                db.record(id, title, company, url, url, lang, st, "linkedin_agent", letter)
+                db.record(id, title, company, url, url, lang, st, "linkedin_agent", letter.text)
                 val ms = Timing.end(ctx, st == "applied")
                 RunLog.add(ctx, "• [LinkedIn] [$lang] $title — $company → ${Db.STATUS_RU[st]} (${Timing.dur(ms)})")
                 if (outcome == BrowserAgent.LiApply.PENDING) {

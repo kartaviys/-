@@ -33,19 +33,16 @@ class LlmAccessException(msg: String) : StopSessionException(msg)
 
 interface Provider {
     val name: String
-    val priceIn: Double   // $ за 1M входных токенов
-    val priceOut: Double  // $ за 1M выходных токенов
-    /** Возвращает (текст, входные токены, выходные токены). Блокирующий вызов. */
-    fun complete(system: String, user: String, wantJson: Boolean, maxTokens: Long): Triple<String, Long, Long>
+    val rates: Rates
+    fun complete(system: String, user: String, wantJson: Boolean, maxTokens: Long): Completion
 }
 
 class ClaudeProvider(apiKey: String, private val model: String) : Provider {
     override val name = "claude"
-    override val priceIn = 0.10
-    override val priceOut = 0.50
+    override val rates = Rates(0.10, 0.50)
     private val client: AnthropicClient = AnthropicOkHttpClient.builder().apiKey(apiKey).build()
 
-    override fun complete(system: String, user: String, wantJson: Boolean, maxTokens: Long): Triple<String, Long, Long> {
+    override fun complete(system: String, user: String, wantJson: Boolean, maxTokens: Long): Completion {
         val params = MessageCreateParams.builder()
             .model(model)
             .maxTokens(maxTokens)
@@ -73,13 +70,13 @@ class ClaudeProvider(apiKey: String, private val model: String) : Provider {
                 ).build()),
             ))
             .build()
-        return unpack(client.messages().create(params)).first
+        return unpack(client.messages().create(params)).text
     }
 
-    private fun unpack(resp: Message): Triple<String, Long, Long> {
+    private fun unpack(resp: Message): Completion {
         if (resp.stopReason().orElse(null) == StopReason.REFUSAL) throw LlmException("Claude отказался отвечать")
         val text = resp.content().mapNotNull { block -> block.text().orElse(null)?.text() }.joinToString("")
-        return Triple(text, resp.usage().inputTokens(), resp.usage().outputTokens())
+        return Completion(text, resp.usage().inputTokens(), resp.usage().outputTokens())
     }
 }
 
@@ -92,15 +89,16 @@ class OpenAiCompatProvider(
     baseUrl: String,
     private val apiKey: String,
     private val model: String,
-    override val priceIn: Double,
-    override val priceOut: Double,
+    private val fixedRates: Rates? = null,
+    private val disableThinking: Boolean = false,
     timeoutSec: Long = 120,
 ) : Provider {
+    override val rates get() = fixedRates ?: DeepSeek.rates(model)
     private val endpoint = baseUrl.trim().trimEnd('/').let { if (it.endsWith("/chat/completions")) it else "$it/chat/completions" }
     private val http = OkHttpClient.Builder().readTimeout(timeoutSec, TimeUnit.SECONDS).callTimeout(timeoutSec + 30, TimeUnit.SECONDS).build()
     @Volatile private var jsonModeSupported = true
 
-    override fun complete(system: String, user: String, wantJson: Boolean, maxTokens: Long): Triple<String, Long, Long> {
+    override fun complete(system: String, user: String, wantJson: Boolean, maxTokens: Long): Completion {
         return try {
             send(system, user, wantJson && jsonModeSupported, maxTokens)
         } catch (e: LlmException) {
@@ -112,7 +110,7 @@ class OpenAiCompatProvider(
         }
     }
 
-    private fun send(system: String, user: String, jsonMode: Boolean, maxTokens: Long): Triple<String, Long, Long> {
+    private fun send(system: String, user: String, jsonMode: Boolean, maxTokens: Long): Completion {
         val body = JSONObject()
             .put("model", model)
             .put("max_tokens", maxTokens)
@@ -120,6 +118,7 @@ class OpenAiCompatProvider(
             .put("messages", JSONArray()
                 .put(JSONObject().put("role", "system").put("content", system))
                 .put(JSONObject().put("role", "user").put("content", user)))
+        if (disableThinking) body.put("thinking", JSONObject().put("type", "disabled"))
         if (jsonMode) body.put("response_format", JSONObject().put("type", "json_object"))
         val req = Request.Builder().url(endpoint)
             .apply { if (apiKey.isNotBlank()) header("Authorization", "Bearer $apiKey") }
@@ -129,17 +128,26 @@ class OpenAiCompatProvider(
             val txt = r.body?.string().orEmpty()
             if (!r.isSuccessful) throw LlmException("$name ${r.code}: ${txt.take(300)}")
             val o = JSONObject(txt)
-            var content = o.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content")
+            val choice = o.getJSONArray("choices").getJSONObject(0)
+            // Учитываем потраченные токены, но не отправляем оборванное письмо или JSON null.
+            var content = if (choice.optString("finish_reason") in setOf("length", "content_filter")) ""
+                else (choice.getJSONObject("message").opt("content") as? String).orEmpty()
             // Модели с «размышлениями» (Qwen3, DeepSeek-R1) иногда пишут <think>…</think> — убираем
             content = content.replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "").trim()
             val u = o.optJSONObject("usage")
-            return Triple(content, u?.optLong("prompt_tokens") ?: 0, u?.optLong("completion_tokens") ?: 0)
+            return Completion(content, u?.optLong("prompt_tokens") ?: 0, u?.optLong("completion_tokens") ?: 0,
+                u?.optLong("prompt_cache_hit_tokens") ?: 0)
         }
     }
 }
 
 /** Набор провайдеров с fallback или round_robin («вперемешку»). */
 class Llm(private val ctx: Context, private val log: (String) -> Unit) {
+    val economy = Prefs.bool(ctx, "economy")
+    private var deepseek: Provider? = null
+    private var flash: Provider? = null
+    private var cheapCustom: Provider? = null
+    private val fits = LinkedHashMap<String, String>()
     private val providers = mutableListOf<Provider>()
     private val roundRobin = Prefs.get(ctx, "strategy").trim() == "round_robin"
     private var turn = 0
@@ -154,15 +162,23 @@ class Llm(private val ctx: Context, private val log: (String) -> Unit) {
                 "claude" -> Prefs.get(ctx, "anthropic_key").trim().takeIf { it.isNotEmpty() }
                     ?.let { providers += ClaudeProvider(it, Prefs.get(ctx, "claude_model").trim()) }
                 "deepseek" -> Prefs.get(ctx, "deepseek_key").trim().takeIf { it.isNotEmpty() }
-                    ?.let { providers += OpenAiCompatProvider("deepseek", "https://api.deepseek.com", it, Prefs.get(ctx, "deepseek_model").trim(), 0.28, 0.42) }
+                    ?.let { key ->
+                        fun provider(model: String) = OpenAiCompatProvider(model, "https://api.deepseek.com", key, model,
+                            disableThinking = economy && model == DeepSeek.FLASH)
+                        val main = DeepSeek.model(Prefs.get(ctx, "deepseek_model").trim(), economy)
+                        val primary = provider(main)
+                        providers += primary
+                        deepseek = primary
+                        if (economy && main != DeepSeek.FLASH) flash = provider(DeepSeek.FLASH)
+                    }
                 "custom", "local" -> Prefs.get(ctx, "custom_base_url").trim().takeIf { it.isNotEmpty() }?.let { url ->
                     fun price(k: String) = Prefs.get(ctx, k).replace(',', '.').toDoubleOrNull() ?: 0.0
                     providers += OpenAiCompatProvider(
                         Prefs.get(ctx, "custom_name").trim().ifBlank { "своя модель" }, url,
                         Prefs.get(ctx, "custom_key").trim(), Prefs.get(ctx, "custom_model").trim(),
-                        price("custom_price_in"), price("custom_price_out"),
+                        Rates(price("custom_price_in"), price("custom_price_out")),
                         timeoutSec = Prefs.int(ctx, "custom_timeout").coerceIn(30, 1800).toLong(),
-                    )
+                    ).also { if (economy && Prefs.bool(ctx, "cheap_custom")) cheapCustom = it }
                 }
             }
         }
@@ -171,27 +187,43 @@ class Llm(private val ctx: Context, private val log: (String) -> Unit) {
 
     val claude: ClaudeProvider? get() = providers.filterIsInstance<ClaudeProvider>().firstOrNull()
 
-    fun complete(system: String, user: String, wantJson: Boolean = false, maxTokens: Long = 4000): String {
-        val order = if (roundRobin) {
+    fun complete(system: String, user: String, wantJson: Boolean = false, maxTokens: Long = 4000, task: Task = Task.FORM): String {
+        // Кэшируем только решение отбора, никогда не повторяем действия браузера из кэша.
+        val cacheKey = if (economy && task == Task.FIT) "$system\u0000$user" else null
+        if (cacheKey != null) fits[cacheKey]?.let { return it }
+        val base = if (roundRobin) {
             val k = turn++ % providers.size
             providers.drop(k) + providers.take(k)
         } else providers
+        val order = route(task, base, deepseek, flash, cheapCustom)
         val budget = Prefs.get(ctx, "daily_budget").replace(',', '.').toDoubleOrNull() ?: 0.0
-        if (budget > 0 && Usage.todayCost(ctx) >= budget) {
-            throw BudgetException("Дневной бюджет на нейросеть исчерпан (${Usage.money(budget)}). Увеличьте его в настройках или продолжите завтра.")
-        }
         var last: Exception? = null
         var accessErrors = 0
         for (p in order) {
+            if (budget > 0 && Usage.todayCost(ctx) >= budget) {
+                throw BudgetException("Дневной бюджет на нейросеть исчерпан (${Usage.money(budget)}). Увеличьте его в настройках или продолжите завтра.")
+            }
             try {
-                val (text, tin, tout) = p.complete(system, user, wantJson, maxTokens)
-                val cost = tin / 1e6 * p.priceIn + tout / 1e6 * p.priceOut
-                val u = usage.getOrPut(p.name) { DoubleArray(3) }
+                val rates = p.rates
+                val result = p.complete(system, user, wantJson, maxTokens)
+                val (text, tin, tout) = result
+                val cost = rates.cost(result)
+                val label = "${p.name} · ${task.label}"
+                val u = usage.getOrPut(label) { DoubleArray(3) }
                 u[0] += tin.toDouble(); u[1] += tout.toDouble()
                 u[2] += cost
-                Usage.add(ctx, p.name, tin, tout, cost)
-                if (text.isNotBlank()) return text.trim()
-                last = LlmException("${p.name}: пустой ответ")
+                Usage.add(ctx, label, tin, tout, cost, result.cached)
+                if (text.isBlank()) throw LlmException("${p.name}: пустой ответ")
+                if (wantJson) {
+                    val json = parseJson(text)
+                    if (task == Task.FIT && json.opt("fit") !is Boolean) throw LlmException("Неясный ответ на отбор")
+                    if (task == Task.LINKS && json.optJSONArray("links") == null) throw LlmException("Нет списка ссылок")
+                }
+                if (cacheKey != null) {
+                    if (fits.size >= 100) fits.remove(fits.keys.first())
+                    fits[cacheKey] = text.trim()
+                }
+                return text.trim()
             } catch (e: Exception) {
                 last = e
                 val m = e.message.orEmpty()
@@ -212,8 +244,8 @@ class Llm(private val ctx: Context, private val log: (String) -> Unit) {
         throw LlmException("Все провайдеры упали: ${last?.message}")
     }
 
-    fun completeJson(system: String, user: String, maxTokens: Long = 4000): JSONObject =
-        parseJson(complete(system, "$user\n\nОтветь только JSON-объектом.", true, maxTokens))
+    fun completeJson(system: String, user: String, maxTokens: Long = 4000, task: Task = Task.FORM): JSONObject =
+        parseJson(complete(system, "$user\n\nОтветь только JSON-объектом.", true, maxTokens, task))
 
     fun report(): String = if (usage.isEmpty()) "LLM не вызывался" else usage.entries.joinToString("\n") { (n, u) ->
         "$n: ${u[0].toLong()} вх. / ${u[1].toLong()} вых. токенов ≈ $" + String.format("%.4f", u[2])

@@ -50,7 +50,7 @@ No placeholders in square brackets, no markdown, no bullet lists. Return only th
         val user = "ЦЕЛЕВЫЕ РОЛИ:\n$targetRoles\n\nКРАТКО О КАНДИДАТЕ:\n${resumeText.take(1200)}\n\n" +
             "ВАКАНСИЯ: $title\n${Text.stripHtml(description).take(3000)}"
         return try {
-            val o = llm.completeJson(system, user, maxTokens = 400)
+            val o = llm.completeJson(system, user, maxTokens = 400, task = Task.FIT)
             o.optBoolean("fit", true) to o.optString("reason")
         } catch (e: StopSessionException) {
             throw e
@@ -65,9 +65,9 @@ No placeholders in square brackets, no markdown, no bullet lists. Return only th
         if (template.isNotBlank()) return fromTemplate(llm, v, lang, resumeText, name, cvUrl, template)
 
         val sign = name.ifBlank { "возьми имя кандидата из резюме; если его там нет — подпись не ставь" }
-        val user = "Имя кандидата для подписи: $sign\n\n=== ВАКАНСИЯ ===\n${brief(v)}\n\n" +
-            "=== РЕЗЮМЕ КАНДИДАТА ===\n${resumeText.take(8000)}"
-        var letter = llm.complete(if (lang == "en") SYSTEM_EN else SYSTEM_RU, user, maxTokens = 2000)
+        val user = "Имя кандидата для подписи: $sign\n\n=== РЕЗЮМЕ КАНДИДАТА ===\n${resumeText.take(8000)}\n\n" +
+            "=== ВАКАНСИЯ ===\n${brief(v)}"
+        var letter = llm.complete(if (lang == "en") SYSTEM_EN else SYSTEM_RU, user, maxTokens = 2000, task = Task.LETTER)
         if (lang == "en" && cvUrl.isNotBlank()) letter += "\n\nCV (PDF): $cvUrl"
         return letter
     }
@@ -91,8 +91,8 @@ No placeholders in square brackets, no markdown, no bullet lists. Return only th
                 Шаблон нужен как контекст для тона. Не переписывай весь шаблон.
             """.trimIndent()
             val input = "Поля: ${needed.joinToString()}. Язык: $lang.\n\n" +
-                "Шаблон кандидата:\n$template\n\nВакансия:\n${brief(v)}\n\nРезюме:\n${resumeText.take(8000)}"
-            val fragments = llm.completeJson(instructions, input, maxTokens = 600)
+                "Шаблон кандидата:\n$template\n\nРезюме:\n${resumeText.take(8000)}\n\nВакансия:\n${brief(v)}"
+            val fragments = llm.completeJson(instructions, input, maxTokens = 600, task = Task.LETTER)
             for (field in needed) values[field] = (fragments.opt(field) as? String)?.trim().orEmpty()
         }
         return templateFields.replace(template) { values[it.groupValues[1]].orEmpty() }.trim()

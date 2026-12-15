@@ -15,7 +15,7 @@ object Prefs {
             Field("hh_mode", "auto — API, если подключено, иначе через сайт; api — только API; site — только через сайт (Агент)", default = "auto"),
         )),
         Section("Браузерный агент", listOf(
-            Field("agent_confirm", "Спрашивать подтверждение перед каждой отправкой (LinkedIn — всегда)", FieldType.BOOL, "false"),
+            Field("agent_confirm", "Спрашивать подтверждение перед каждой отправкой (у LinkedIn отдельная настройка)", FieldType.BOOL, "false"),
             Field("agent_limit", "Сколько откликов агент делает за одну сессию", FieldType.NUMBER, "50"),
             Field("agent_max_steps", "Максимум шагов агента на одну вакансию", FieldType.NUMBER, "20"),
             Field("site_daily_limit", "Откликов в сутки на каждом из остальных сайтов (SuperJob, компании, США, ОАЭ, Европа)", FieldType.NUMBER, "30"),
@@ -50,7 +50,7 @@ object Prefs {
             Field("linkedin_days", "Вакансии за последние N дней", FieldType.NUMBER, "7"),
             Field("linkedin_pages", "Сколько страниц результатов проходить на каждый запрос (по 25; 40 — все)", FieldType.NUMBER, "40"),
             Field("linkedin_limit", "Откликов за одну сессию", FieldType.NUMBER, "20"),
-            Field("linkedin_daily_limit", "Откликов в LinkedIn в сутки (больше — риск блокировки)", FieldType.NUMBER, "30"),
+            Field("linkedin_daily_limit", "Откликов в LinkedIn в сутки (максимум 30, риск блокировки сохраняется)", FieldType.NUMBER, "30"),
             Field("linkedin_delay_min", "Пауза между откликами от, сек", FieldType.NUMBER, "45"),
             Field("linkedin_delay_max", "Пауза между откликами до, сек", FieldType.NUMBER, "120"),
             Field("linkedin_confirm", "Спрашивать подтверждение перед отправкой (рекомендуется)", FieldType.BOOL, "true"),
@@ -68,7 +68,9 @@ object Prefs {
             Field("providers", "Порядок провайдеров через запятую: claude, deepseek, custom (своя модель)", default = "claude,deepseek,custom"),
             Field("strategy", "Стратегия: fallback или round_robin (вперемешку)", default = "fallback"),
             Field("claude_model", "Модель Claude", default = "claude-haiku-5-5"),
-            Field("deepseek_model", "Модель DeepSeek", default = "deepseek-chat"),
+            Field("economy", "Экономия. DeepSeek Flash без размышлений для отбора и поиска, письмо в LinkedIn только по запросу формы", FieldType.BOOL, "true"),
+            Field("cheap_custom", "В режиме экономии сначала проверять вакансии своей моделью (адрес ниже). При ошибке использовать основной порядок", FieldType.BOOL, "false"),
+            Field("deepseek_model", "Основная модель DeepSeek для писем и анкет", default = "deepseek-flash"),
             Field("daily_budget", "Дневной бюджет на нейросеть, $ (0 — без ограничения)", default = "1"),
         )),
         Section("Своя модель (локальная или любой OpenAI-совместимый API)", listOf(

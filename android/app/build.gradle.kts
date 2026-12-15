@@ -11,8 +11,15 @@ android {
         applicationId = "ru.hhautoapply"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
+        if (providers.gradleProperty("economyStandalone").orNull == "true") {
+            applicationIdSuffix = ".economy"
+            versionNameSuffix = "-economy"
+            manifestPlaceholders["appLabel"] = "HH Автоотклик · Эконом"
+        } else {
+            manifestPlaceholders["appLabel"] = "@string/app_name"
+        }
     }
 
     // Постоянный ключ подписи (готовит CI: из секретов репозитория или из кэша сборки),
@@ -62,6 +69,9 @@ kotlin {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("org.json:json:20240303")
     implementation("com.anthropic:anthropic-java:3.3.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.sun.mail:android-mail:1.6.8")

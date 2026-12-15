@@ -139,11 +139,14 @@ class BrowserAgent(
     private fun userPrompt(g: AgentGoal, snap: JSONObject, history: List<String>): String {
         val resume = Prefs.get(ctx, if (g.language == "en") "en_resume_text" else "ru_resume_text")
             .ifBlank { Prefs.get(ctx, "ru_resume_text") }
-        return "ЦЕЛЬ: откликнуться на вакансию «${g.title}»${if (g.employer.isNotBlank()) " — ${g.employer}" else ""}\n\n" +
-            "ПРОФИЛЬ КАНДИДАТА: ${Prefs.profileJson(ctx)}\n\n" +
-            "СОПРОВОДИТЕЛЬНОЕ ПИСЬМО (начало): ${g.letter.take(600)}\n\n" +
+        // Стабильный префикс помогает провайдеру повторно использовать профиль и резюме.
+        val compact = llm().economy
+        val cover = if (compact) "Письмо подставляется по команде {{LETTER}}."
+            else "СОПРОВОДИТЕЛЬНОЕ ПИСЬМО (начало): ${g.letter.take(600)}"
+        return "ПРОФИЛЬ КАНДИДАТА: ${Prefs.profileJson(ctx)}\n\n" +
             "РЕЗЮМЕ (кратко): ${resume.take(3000)}\n\n" +
-            "ИСТОРИЯ ДЕЙСТВИЙ:\n${history.takeLast(8).joinToString("\n").ifBlank { "(пока ничего)" }}\n\n" +
+            "ЦЕЛЬ: откликнуться на вакансию «${g.title}»${if (g.employer.isNotBlank()) " — ${g.employer}" else ""}\n\n" +
+            "$cover\n\nИСТОРИЯ ДЕЙСТВИЙ:\n${history.takeLast(if (compact) 4 else 8).joinToString("\n").ifBlank { "(пока ничего)" }}\n\n" +
             "СНИМОК СТРАНИЦЫ:\n$snap"
     }
 
@@ -173,7 +176,9 @@ class BrowserAgent(
             }
             val d = try {
                 withContext(Dispatchers.IO) { llm().completeJson(systemPrompt(resumeTitle), userPrompt(g, snap, history), 1500) }
-            } catch (e: Exception) {
+            } catch (e: StopSessionException) { throw e }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
                 status("Нейросеть не ответила: ${e.message}"); return Outcome.FAILED
             }
             val action = d.optString("action")
@@ -463,7 +468,7 @@ class BrowserAgent(
         return null
     }
 
-    suspend fun liApply(id: String, g: AgentGoal, confirmSubmit: Boolean, rememberPending: () -> Unit): LiApply {
+    suspend fun liApply(id: String, g: AgentGoal, confirmSubmit: Boolean, letter: ApplicationLetter, rememberPending: () -> Unit): LiApply {
         val job = q(id)
         suspend fun state() = call("window.__ag.liApplyState($job)")
         suspend fun verify(): LiApply {
@@ -515,14 +520,14 @@ class BrowserAgent(
             }
             val raw = call("window.__ag.liSnapshot($job)")
             val snap = try { JSONObject(raw) } catch (_: org.json.JSONException) { return LiApply.FAILED }
-            val decision = withContext(Dispatchers.IO) { llm().completeJson(instructions, userPrompt(g, snap, history), 1200) }
+            val decision = withContext(Dispatchers.IO) { llm().completeJson(instructions, userPrompt(g, snap, history), 1200, Task.LINKEDIN) }
             val action = decision.optString("action")
             val id = decision.optString("id")
             val why = decision.optString("why")
             val chosen = element(snap, id)
             val label = describe(chosen)
-            val value = decision.optString("text").replace("{{LETTER}}", g.letter)
-            val key = "$action|$id|$value"
+            val requested = decision.optString("text")
+            val key = "$action|$id|$requested"
             repeated = if (key == lastAction) repeated + 1 else 0
             lastAction = key
             if (repeated >= 2 || action == "human" || action == "done") return manual("Нужна проверка полей.")
@@ -531,6 +536,10 @@ class BrowserAgent(
                     Text.forbidden.containsMatchIn(label + " " + chosen.optString("name")))) {
                 return manual("Проверьте выбранное поле.")
             }
+            val value = if ("{{LETTER}}" in requested) {
+                if (action != "type") return manual("Проверьте поле письма.")
+                requested.replace("{{LETTER}}", letter.get())
+            } else requested
             status("LinkedIn: шаг $step — $label")
             val result = if (action == "wait") "ok"
             else call("window.__ag.liFormAction($job, ${q(id)}, ${q(action)}, ${q(value)})")
@@ -684,7 +693,7 @@ class BrowserAgent(
             "страницу ОДНОЙ конкретной вакансии (не категории, не компании, не страницы поиска/пагинации, не статьи и не вход). " +
             "Ответ — JSON: {\"links\": [номера]}"
         return try {
-            val o = withContext(Dispatchers.IO) { llm.completeJson(sys, listing, 600) }
+            val o = withContext(Dispatchers.IO) { llm.completeJson(sys, listing, 600, Task.LINKS) }
             val idx = o.optJSONArray("links") ?: JSONArray()
             (0 until idx.length()).mapNotNull { items.getOrNull(idx.optInt(it, -1)) }.map {
                 val url = it.optString("url")
