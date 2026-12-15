@@ -148,6 +148,12 @@ object Prefs {
             Field("ru_resume_text", "Текст русского резюме (заполняется из PDF или агентом из профиля hh)", FieldType.MULTILINE),
             Field("en_resume_text", "Текст английского резюме (заполняется из PDF или агентом из профиля hh)", FieldType.MULTILINE),
         )),
+        Section("Шаблон сопроводительного письма", listOf(
+            Field("cover_letter_template_ru",
+                "Русский шаблон письма. Переменные: {title} — вакансия, {company} — компания, {name} — ваше имя, {cv_url} — ссылка на PDF. {experience} и {motivation} заполняет нейросеть. Пустое поле — стандартное письмо.",
+                FieldType.MULTILINE),
+            Field("cover_letter_template_en", "Английский шаблон письма. Переменные те же. Пустое поле — стандартное письмо на английском.", FieldType.MULTILINE),
+        )),
         Section("Профиль для анкет", listOf(
             Field("name", "Имя Фамилия (если пусто — возьмётся из резюме)"),
             Field("name_en", "Name Surname (если пусто — возьмётся из резюме)"),
@@ -180,6 +186,8 @@ object Prefs {
     fun sp(ctx: Context): SharedPreferences = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     fun get(ctx: Context, key: String): String = sp(ctx).getString(key, null) ?: defaults[key].orEmpty()
+    fun coverLetterTemplate(ctx: Context, language: String): String =
+        get(ctx, if (language == "en") "cover_letter_template_en" else "cover_letter_template_ru")
     fun bool(ctx: Context, key: String): Boolean = get(ctx, key) == "true"
     fun int(ctx: Context, key: String): Int = get(ctx, key).trim().toIntOrNull() ?: defaults[key]?.toIntOrNull() ?: 0
     fun list(ctx: Context, key: String, sep: Regex = Regex("[,\n]")): List<String> =

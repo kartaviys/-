@@ -218,7 +218,7 @@ class WebActivity : ComponentActivity() {
                     val v = JSONObject().put("name", title).put("employer", JSONObject().put("name", ""))
                         .put("description", text)
                     Letters.write(model, v, lang, resumeText(lang), Prefs.get(this@WebActivity, if (lang == "en") "name_en" else "name"),
-                        Prefs.get(this@WebActivity, "en_cv_url"))
+                        Prefs.get(this@WebActivity, "en_cv_url"), Prefs.coverLetterTemplate(this@WebActivity, lang))
                 }
                 assistCtx = FormCtx("$sourceKey:${web.url.orEmpty().hashCode()}", title, "", letter, lang)
                 assistCtxUrl = web.url.orEmpty()
