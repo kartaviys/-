@@ -324,7 +324,19 @@ h3 { font-size: 1.05rem; margin: 1.2em 0 .5em; font-weight: 800; }
 .board.has-arrows .tok, .board.has-arrows .gap, .board.has-arrows .dig { padding-top: 2.1em; }
 .tok { cursor: pointer; }
 .tok .w { position: relative; display: inline-block; border-radius: 5px; transition: background .2s; }
-.tok .baseline { display: inline-block; width: 0; height: 0; vertical-align: baseline; }
+/* Одинаковые поля по обеим сторонам союза при любом масштабе. */
+.tok .ring-oval {
+  position: absolute;
+  pointer-events: none;
+  top: 50%;
+  left: calc(50% + var(--tail, 0%) / 2);
+  transform: translate(-50%, -50%);
+  width: calc(100% + .72em + var(--tail, 0%));
+  height: 1.22em;
+  border-radius: 999px;
+  box-shadow: 0 0 0 1.6px #f97316;
+}
+.tok .ring-circle { width: 1.22em; }
 .ring-phrase { display: inline-block; max-width: 100%; vertical-align: baseline; }
 .tok.ring-start .w { margin-left: .4em; }
 .tok.ring-end .w { margin-right: .4em; }
@@ -512,7 +524,7 @@ h3 { font-size: 1.05rem; margin: 1.2em 0 .5em; font-weight: 800; }
 /* ===== Задание 17: теория блоками ===== */
 .phase { margin-bottom: 14px; }
 .rv { animation: rvIn .45s cubic-bezier(.2, .9, .3, 1.1) both; margin-bottom: 10px; }
-@keyframes rvIn { from { opacity: 0; transform: translateY(14px) scale(.98); } }
+@keyframes rvIn { from { opacity: 0; transform: translateY(14px); } }
 .sec-h { font-weight: 900; font-size: 1.05rem; padding: 8px 14px; border-radius: 14px; margin: 6px 0 10px; display: inline-block; }
 .sec-h.violet { background: var(--violet-l); color: var(--violet-d); }
 .sec-h.yellow { background: var(--yellow-l); color: #92400e; }
@@ -908,9 +920,6 @@ body.in-lesson .toast { font-size: .85rem; padding: 8px 14px; }
 .l-progtxt .pt-l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .l-progtxt .pt-r { flex: none; }
 
-/* кружок вокруг союза из нескольких слов — один овал */
-
-.arrows .ring-oval { fill: none; stroke: #f97316; stroke-width: 2.5; }
 .q-menu { width: 250px; align-items: center; }
 .q-menu .qm-h { width: 100%; font-weight: 800; font-size: .8rem; color: var(--muted); }
 .q-menu .qm-in { flex: 1; min-width: 0; padding: 9px 10px; border-radius: 10px; border: 2px solid var(--violet-l); font: inherit; font-weight: 700; }
@@ -999,7 +1008,6 @@ button, .l-main { -webkit-user-select: none; user-select: none; -webkit-tap-high
 }
 .gap.on .bar { margin-left: calc(50% - 1.5px); }
 .tok.bar-end .bar-in, .dig.bar-before::before { margin-inline: .16rem; }
-.arrows .ring-oval { stroke-width: 1.55; }
 .oc-circ::after {
   height: 2px; background: linear-gradient(var(--violet), var(--violet)) left / 58% 2px no-repeat,
     radial-gradient(circle, var(--violet) 0 65%, transparent 72%) right / 2px 2px no-repeat;
