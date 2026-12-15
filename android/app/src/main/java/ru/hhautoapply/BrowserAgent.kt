@@ -316,12 +316,18 @@ class BrowserAgent(
     }
 
     /** Открывает вакансию и возвращает (работодатель, описание, в архиве?). */
-    suspend fun hhOpen(id: String): Triple<String, String, Boolean> {
-        if (!open("https://hh.ru/vacancy/$id")) return Triple("", "", true)
+    suspend fun hhOpen(id: String): Triple<String, String, Boolean>? {
+        if (!open("https://hh.ru/vacancy/$id")) return null
+        val route = Uri.parse(currentUrl())
+        val host = route.host.orEmpty()
+        if (route.scheme != "https" || (host != "hh.ru" && !host.endsWith(".hh.ru")) || route.path?.trimEnd('/') != "/vacancy/$id") return null
         val employer = call("window.__ag.textOf('[data-qa=\"vacancy-company-name\"]')")
-        val desc = call("window.__ag.textOf('[data-qa=\"vacancy-description\"]')").ifBlank { call("window.__ag.bodyText()") }
         val body = call("window.__ag.bodyText()")
         val archived = body.contains("Вакансия в архиве", true) || body.contains("vacancy is archived", true)
+        val desc = call("window.__ag.textOf('[data-qa=\"vacancy-description\"]')").ifBlank {
+            if (has("[data-qa=\"vacancy-title\"]")) body else ""
+        }
+        if (!archived && desc.isBlank() && !hhApplied()) return null
         return Triple(employer, desc, archived)
     }
 

@@ -2,6 +2,7 @@ package ru.hhautoapply
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.text.SimpleDateFormat
@@ -22,8 +23,16 @@ data class Application(
     val note: String,
 )
 
+data class JournalFilter(
+    val from: String?, val before: String?, val statuses: List<String>, val channels: List<String>,
+)
+
+data class JournalPage(val entries: List<Application>, val total: Int)
+
+private const val applicationColumns = "vacancy_id, title, employer, url, form_url, language, status, channel, letter, created_at, error"
+
 /** Журнал откликов. status: applied / dry_run / needs_browser / manual / skipped / failed */
-class Db(ctx: Context) : SQLiteOpenHelper(ctx, "applications.db", null, 3) {
+class Db(ctx: Context) : SQLiteOpenHelper(ctx, "applications.db", null, 4) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE applications (
@@ -31,6 +40,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "applications.db", null, 3) {
                 language TEXT, status TEXT, channel TEXT, letter TEXT, error TEXT, created_at TEXT)""",
         )
         createOdsOutreach(db)
+        createJournal(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -48,6 +58,33 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "applications.db", null, 3) {
             )
         }
         if (oldVersion < 3) createOdsOutreach(db)
+        if (oldVersion < 4) createJournal(db)
+    }
+
+    private fun createJournal(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE application_journal AS SELECT $applicationColumns FROM applications WHERE status <> 'hidden'")
+        db.execSQL("CREATE INDEX journal_date ON application_journal(created_at)")
+        db.execSQL("CREATE INDEX journal_vacancy ON application_journal(vacancy_id)")
+        val incoming = applicationColumns.split(", ").joinToString(", ") { "NEW.$it" }
+        db.execSQL(
+            """CREATE TRIGGER journal_record AFTER INSERT ON applications
+                WHEN NEW.status <> 'hidden'
+                BEGIN
+                    INSERT INTO application_journal ($applicationColumns) VALUES ($incoming);
+                END""",
+        )
+        db.execSQL(
+            """CREATE TRIGGER journal_update AFTER UPDATE ON applications
+                WHEN NEW.status <> 'hidden'
+                BEGIN
+                    INSERT INTO application_journal ($applicationColumns)
+                    SELECT $incoming WHERE NEW.status IS NOT OLD.status;
+                    UPDATE application_journal
+                    SET letter = NEW.letter, error = NEW.error, form_url = NEW.form_url
+                    WHERE NEW.status IS OLD.status
+                      AND rowid = (SELECT MAX(rowid) FROM application_journal WHERE vacancy_id = NEW.vacancy_id);
+                END""",
+        )
     }
 
     // sent_on = NULL: отправка могла начаться. Пустая дата: отправляли раньше, дата неизвестна.
@@ -213,17 +250,50 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "applications.db", null, 3) {
 
     fun list(where: String = "1=1", args: Array<String> = emptyArray(), limit: Int = 5000): List<Application> =
         readableDatabase.rawQuery(
-            "SELECT vacancy_id, title, employer, url, form_url, language, status, channel, letter, created_at, error " +
+            "SELECT $applicationColumns " +
                 "FROM applications WHERE $where ORDER BY created_at DESC LIMIT $limit", args,
-        ).use { c ->
-            val out = mutableListOf<Application>()
-            while (c.moveToNext()) out += Application(
-                c.getString(0), c.getString(1) ?: "", c.getString(2) ?: "", c.getString(3) ?: "",
-                c.getString(4) ?: "", c.getString(5) ?: "", c.getString(6) ?: "", c.getString(7) ?: "",
-                c.getString(8) ?: "", c.getString(9) ?: "", c.getString(10) ?: "",
-            )
-            out
+        ).use(::readApplications)
+
+    fun journalChannels(): List<String> =
+        readableDatabase.rawQuery("SELECT DISTINCT channel FROM application_journal ORDER BY channel", null).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val channel = c.getString(0)
+                    if (!channel.isNullOrBlank()) add(channel)
+                }
+            }
         }
+
+    fun journal(filter: JournalFilter, limit: Int, offset: Int): JournalPage {
+        val conditions = mutableListOf<String>()
+        val args = mutableListOf<String>()
+        filter.from?.let { conditions += "created_at >= ?"; args += it }
+        filter.before?.let { conditions += "created_at < ?"; args += it }
+        for ((field, values) in listOf("status" to filter.statuses, "channel" to filter.channels)) {
+            if (values.isEmpty()) continue
+            conditions += "$field IN (${values.joinToString(", ") { "?" }})"
+            args.addAll(values)
+        }
+        val where = conditions.joinToString(" AND ").ifBlank { "1=1" }
+        val sql = readableDatabase
+        val count = sql.rawQuery("SELECT COUNT(*) FROM application_journal WHERE $where", args.toTypedArray()).use {
+            it.moveToFirst()
+            it.getInt(0)
+        }
+        val rows = sql.rawQuery(
+            "SELECT $applicationColumns FROM application_journal WHERE $where ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
+            (args + listOf(limit.toString(), offset.toString())).toTypedArray(),
+        ).use(::readApplications)
+        return JournalPage(rows, count)
+    }
+
+    private fun readApplications(c: Cursor): List<Application> = buildList {
+        while (c.moveToNext()) add(Application(
+            c.getString(0), c.getString(1) ?: "", c.getString(2) ?: "", c.getString(3) ?: "",
+            c.getString(4) ?: "", c.getString(5) ?: "", c.getString(6) ?: "", c.getString(7) ?: "",
+            c.getString(8) ?: "", c.getString(9) ?: "", c.getString(10) ?: "",
+        ))
+    }
 
     fun pendingBrowser() = list("status = 'needs_browser'")
 

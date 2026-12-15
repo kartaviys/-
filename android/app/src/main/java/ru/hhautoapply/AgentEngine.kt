@@ -187,7 +187,8 @@ object AgentEngine {
         withContext(Dispatchers.IO) {
             val v = JSONObject().put("name", title).put("employer", JSONObject().put("name", employer)).put("description", description)
             val resume = Prefs.get(ctx, if (lang == "en") "en_resume_text" else "ru_resume_text").ifBlank { Prefs.get(ctx, "ru_resume_text") }
-            Letters.write(llm, v, lang, resume, Prefs.get(ctx, if (lang == "en") "name_en" else "name"), Prefs.get(ctx, "en_cv_url"))
+            Letters.write(llm, v, lang, resume, Prefs.get(ctx, if (lang == "en") "name_en" else "name"),
+                Prefs.get(ctx, "en_cv_url"), Prefs.coverLetterTemplate(ctx, lang))
         }
 
     /** Подходит ли вакансия под целевые роли (нейросеть). Не подходит — пишем в журнал как «пропущена» с причиной. */
@@ -593,20 +594,35 @@ object AgentEngine {
                 suspend fun applyOne(v: BrowserAgent.HhVacancy) {
                     Timing.begin(ctx, "hh_site")
                     status.value = "hh: «${v.title}» (откликов $done из $limit)"
-                    val (employer, desc, archived) = a.hhOpen(v.id)
                     val url = "https://hh.ru/vacancy/${v.id}"
-                    if (archived) { db.record(v.id, v.title, employer, url, "", "", "skipped", "hh_site", error = "archived"); return }
+                    val vacancy = a.hhOpen(v.id)
+                    if (vacancy == null) {
+                        db.record(v.id, v.title, "", url, "", "", "failed", "hh_site", error = "Не удалось открыть карточку вакансии")
+                        Timing.end(ctx, false)
+                        return
+                    }
+                    val (employer, desc, archived) = vacancy
+                    if (archived) { db.record(v.id, v.title, employer, url, "", "", "skipped", "hh_site", error = "Вакансия в архиве"); return }
                     if (a.hhApplied()) { db.markAppliedElsewhere(v.id, v.title, url, "hh_site"); return } // отклик уже есть — письмо не пишем
                     if (Text.isCvHeavy(desc)) { db.record(v.id, v.title, employer, url, "", "", "skipped", "hh_site", error = "computer vision"); return }
                     if (!fits(ctx, llm, db, v.id, v.title, employer, url, desc, "hh_site")) return
                     val lang = Text.detectLanguage("${v.title} $desc").also { resumeLang = it }
                     status.value = "hh: пишу письмо — «${v.title}»"
-                    val letter = try { letterFor(ctx, llm, v.title, employer, desc, lang) } catch (e: StopSessionException) { throw e } catch (e: Exception) {
-                        RunLog.add(ctx, "  ! письмо не сгенерировано: ${e.message}"); return
+                    val letter = try { letterFor(ctx, llm, v.title, employer, desc, lang) } catch (e: StopSessionException) { throw e } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                        val reason = "Письмо не подготовлено: ${e.message.orEmpty()}"
+                        db.record(v.id, v.title, employer, url, "", lang, "failed", "hh_site", error = reason)
+                        RunLog.add(ctx, "  ! $reason")
+                        Timing.end(ctx, false)
+                        return
                     }
                     val outcome = a.hhApply(AgentGoal(v.title, employer, letter, lang), needConfirm(ctx, "hh"))
                     val st = statusOf(outcome)
-                    db.record(v.id, v.title, employer, url, url, lang, st, "hh_site", letter)
+                    val note = when (outcome) {
+                        Outcome.FAILED -> "Агент не завершил отклик"
+                        Outcome.SKIPPED -> "Отклик пропущен при заполнении формы"
+                        else -> ""
+                    }
+                    db.record(v.id, v.title, employer, url, url, lang, st, "hh_site", letter, note)
                     val ms = Timing.end(ctx, st == "applied")
                     RunLog.add(ctx, "• [hh] [$lang] ${v.title} — $employer → ${Db.STATUS_RU[st]} (${Timing.dur(ms)})")
                     if (st == "applied") { done++; pause(ctx) }

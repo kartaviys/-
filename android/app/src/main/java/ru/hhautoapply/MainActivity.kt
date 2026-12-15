@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
         box.addView(button("🌍 Все агенты") { startActivity(Intent(this, AgentsActivity::class.java)) })
 
         box.addView(row(
-            button("Журнал") { showJournal() },
+            button("Журнал") { startActivity(Intent(this, JournalActivity::class.java)) },
             button("💰 Расходы") {
                 AlertDialog.Builder(this).setTitle("Расходы на нейросеть").setMessage(Usage.report(this))
                     .setPositiveButton("Закрыть", null).show()
@@ -256,7 +256,7 @@ class MainActivity : ComponentActivity() {
                 }
                 mark + "${it.title}\n${it.employer}"
             }.toTypedArray()
-            pick("Сохранённые вакансии ODS (${apps.size})", names) { i -> showApplication(apps[i]) }
+            pick("Сохранённые вакансии ODS (${apps.size})", names) { i -> showApplicationDetails(apps[i]) }
         }
     }
 
@@ -314,57 +314,6 @@ class MainActivity : ComponentActivity() {
                 toast("Ошибка: ${e.message}")
             }
         }
-    }
-
-    private fun showJournal() {
-        lifecycleScope.launch {
-            val all = withContext(Dispatchers.IO) { Db(this@MainActivity).list("status != 'hidden'") }
-            if (all.isEmpty()) { toast("Журнал пуст"); return@launch }
-            // Фильтры журнала со счётчиками
-            val filters = listOf<Pair<String, (Application) -> Boolean>>(
-                "Все" to { _ -> true },
-                "Отправленные" to { a -> a.status == "applied" },
-                "Проверить LinkedIn" to { a -> a.status == "needs_review" },
-                "Пробные (письма без отправки)" to { a -> a.status == "dry_run" },
-                "Ждут анкету" to { a -> a.status == "needs_browser" },
-                "Сохранённые ODS" to { a -> a.status == "saved" },
-                "Пропущенные и ошибки" to { a -> a.status in setOf("manual", "skipped", "failed") },
-            )
-            val labels = filters.map { (name, f) -> "$name — ${all.count(f)}" }.toTypedArray()
-            pick("Журнал откликов", labels) { fi ->
-                val apps = all.filter(filters[fi].second)
-                if (apps.isEmpty()) { toast("Здесь пусто"); return@pick }
-                val names = apps.map {
-                    "${Db.STATUS_RU[it.status] ?: it.status} · ${Sites.byKey(it.channel)?.name ?: Sources.byKey(it.channel)?.name ?: Db.CHANNEL_RU[it.channel] ?: it.channel}\n${it.title} — ${it.employer}\n${it.createdAt}"
-                }.toTypedArray()
-                pick(filters[fi].first, names) { i -> showApplication(apps[i]) }
-            }
-        }
-    }
-
-    private fun showApplication(a: Application) {
-        val lang = if (a.language == "en") "английский" else "русский"
-        val hr = a.channel == "ods" && a.formUrl.isNotBlank() && a.formUrl != a.url
-        val outreachNote = if (a.channel == "ods" && a.note.startsWith("контакты: ") &&
-            a.note !in setOf("контакты: найдены", "контакты: не найдены")) "\n" + a.note.removePrefix("контакты: ") else ""
-        AlertDialog.Builder(this)
-            .setTitle(a.title)
-            .setMessage(
-                "${a.employer}\n${Db.STATUS_RU[a.status] ?: a.status} · ${Db.CHANNEL_RU[a.channel] ?: Sites.byKey(a.channel)?.name ?: Sources.byKey(a.channel)?.name ?: a.channel}\n" +
-                    "Язык: $lang · ${a.createdAt}$outreachNote\n\n${a.letter.ifBlank { "(письма нет)" }}",
-            )
-            .setPositiveButton("Открыть вакансию") { _, _ -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(a.url))) }
-            .setNeutralButton(if (hr) "Написать HR" else "Копировать письмо") { _, _ ->
-                if (hr) {
-                    try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(a.formUrl))) } catch (e: Exception) { toast("Не удалось открыть ${a.formUrl}") }
-                    return@setNeutralButton
-                }
-                getSystemService(android.content.ClipboardManager::class.java)
-                    .setPrimaryClip(android.content.ClipData.newPlainText("letter", a.letter))
-                toast("Письмо скопировано")
-            }
-            .setNegativeButton("Закрыть", null)
-            .show()
     }
 
     /** Мониторинг: за сколько делается отклик на каждом ресурсе (сегодня / 7 / 30 дней). */

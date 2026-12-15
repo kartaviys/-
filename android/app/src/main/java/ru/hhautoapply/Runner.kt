@@ -65,12 +65,18 @@ class Runner(private val ctx: Context, private val dryRun: Boolean, private val 
         // 2. Отклики
         var done = 0
         var queued = 0
-        for ((id, _) in found) {
+        for ((id, listing) in found) {
             if (isStopped()) { log("Остановлено."); break }
             if (done >= limit) break
             if (!dryRun && db.appliedToday() >= dailyCap) { log("Достигнут дневной лимит откликов."); break }
 
-            val v = try { hh.vacancy(id) } catch (e: Exception) { log("- $id: не загрузилась (${e.message})"); continue }
+            val v = try { hh.vacancy(id) } catch (e: Exception) {
+                val (title, url) = listing
+                val reason = "Не удалось загрузить вакансию: ${e.message.orEmpty()}"
+                db.record(id, title, "", url, "", "", "failed", "api", error = reason)
+                log("- $id: $reason")
+                continue
+            }
             val title = v.optString("name")
             val employer = v.optJSONObject("employer")?.optString("name").orEmpty()
             val url = v.optString("alternate_url")
@@ -100,7 +106,7 @@ class Runner(private val ctx: Context, private val dryRun: Boolean, private val 
             }
             val letter = try {
                 Letters.write(llm, v, lang, if (lang == "en") enText else ruText,
-                    Prefs.get(ctx, if (lang == "en") "name_en" else "name"), Prefs.get(ctx, "en_cv_url"))
+                    Prefs.get(ctx, if (lang == "en") "name_en" else "name"), Prefs.get(ctx, "en_cv_url"), Prefs.coverLetterTemplate(ctx, lang))
             } catch (e: StopSessionException) {
                 throw e
             } catch (e: Exception) {
@@ -195,7 +201,7 @@ class Runner(private val ctx: Context, private val dryRun: Boolean, private val 
                         .put("employer", JSONObject().put("name", p.company))
                         .put("description", p.description.take(8000))
                     val letter = Letters.write(llm, v, lang, if (lang == "en") enText else ruText,
-                        Prefs.get(ctx, if (lang == "en") "name_en" else "name"), Prefs.get(ctx, "en_cv_url"))
+                        Prefs.get(ctx, if (lang == "en") "name_en" else "name"), Prefs.get(ctx, "en_cv_url"), Prefs.coverLetterTemplate(ctx, lang))
                     val status = if (dryRun) "dry_run" else "needs_browser"
                     db.record(dbId, p.title, p.company, p.url, p.url, lang, status, src.key, letter)
                     log("• [${src.name}] [$lang] ${p.title} — ${p.company} → ${if (dryRun) "письмо готово" else "в «Анкеты»"}")

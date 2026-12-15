@@ -80,6 +80,30 @@ jobs:
           name: hh-autoapply-apk
           path: android/hh-autoapply.apk
 
+      - name: Verify APK signature for upgrade
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! release_info=$(gh api --include "repos/$GITHUB_REPOSITORY/releases/tags/hh-autoapply-latest" 2>/dev/null); then
+            if [[ "$release_info" == HTTP/*" 404 "* ]]; then
+              exit 0
+            fi
+            echo "Could not verify the current APK release"
+            exit 1
+          fi
+          previous=$(mktemp -d)
+          gh release download hh-autoapply-latest --pattern hh-autoapply.apk --dir "$previous"
+          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
+          fingerprint() {
+            "$apksigner" verify --print-certs "$1" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' | sort
+          }
+          old=$(fingerprint "$previous/hh-autoapply.apk")
+          new=$(fingerprint hh-autoapply.apk)
+          if [[ -z "$old" || "$old" != "$new" ]]; then
+            echo "APK signing certificate changed. The existing public release was preserved."
+            exit 1
+          fi
+
       # Свой тег, чтобы не задеть релизы других приложений в этом репозитории
       - name: Publish to release "hh-autoapply-latest"
         env:

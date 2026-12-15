@@ -59,13 +59,43 @@ No placeholders in square brackets, no markdown, no bullet lists. Return only th
         }
     }
 
-    fun write(llm: Llm, v: JSONObject, lang: String, resumeText: String, name: String, cvUrl: String): String {
+    private val templateFields = Regex("\\{(title|company|name|cv_url|experience|motivation)\\}")
+
+    fun write(llm: Llm, v: JSONObject, lang: String, resumeText: String, name: String, cvUrl: String, template: String): String {
+        if (template.isNotBlank()) return fromTemplate(llm, v, lang, resumeText, name, cvUrl, template)
+
         val sign = name.ifBlank { "возьми имя кандидата из резюме; если его там нет — подпись не ставь" }
         val user = "Имя кандидата для подписи: $sign\n\n=== ВАКАНСИЯ ===\n${brief(v)}\n\n" +
             "=== РЕЗЮМЕ КАНДИДАТА ===\n${resumeText.take(8000)}"
         var letter = llm.complete(if (lang == "en") SYSTEM_EN else SYSTEM_RU, user, maxTokens = 2000)
         if (lang == "en" && cvUrl.isNotBlank()) letter += "\n\nCV (PDF): $cvUrl"
         return letter
+    }
+
+    private fun fromTemplate(
+        llm: Llm, v: JSONObject, lang: String, resumeText: String, name: String, cvUrl: String, template: String,
+    ): String {
+        val values = mutableMapOf(
+            "title" to v.optString("name"),
+            "company" to v.optJSONObject("employer")?.optString("name").orEmpty(),
+            "name" to name,
+            "cv_url" to cvUrl,
+        )
+        val needed = templateFields.findAll(template).map { it.groupValues[1] }.filterNot(values::containsKey).toSet()
+        if (needed.isNotEmpty()) {
+            val instructions = """
+                Заполни только запрошенные фрагменты сопроводительного письма. Верни JSON со строками на языке вакансии.
+                experience — 1–2 коротких предложения о релевантном опыте, только по фактам из резюме.
+                motivation — одно короткое предложение о том, что привлекло в задачах вакансии, по её описанию.
+                Без приветствия, подписи и домыслов. Если данных для фрагмента нет, верни пустую строку.
+                Шаблон нужен как контекст для тона. Не переписывай весь шаблон.
+            """.trimIndent()
+            val input = "Поля: ${needed.joinToString()}. Язык: $lang.\n\n" +
+                "Шаблон кандидата:\n$template\n\nВакансия:\n${brief(v)}\n\nРезюме:\n${resumeText.take(8000)}"
+            val fragments = llm.completeJson(instructions, input, maxTokens = 600)
+            for (field in needed) values[field] = (fragments.opt(field) as? String)?.trim().orEmpty()
+        }
+        return templateFields.replace(template) { values[it.groupValues[1]].orEmpty() }.trim()
     }
 
     const val FORM_SYSTEM = """Ты заполняешь анкету отклика на вакансию от лица кандидата.
