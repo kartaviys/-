@@ -396,6 +396,19 @@ const Markup = (() => {
           const top = Math.max(3, Math.min(sy, ey) - 14);
           h += `<path d="M${f(x1)},${f(sy)} Q${f(side)},${f(sy)} ${f(side)},${f(top + 5)} Q${f(side)},${f(top)} ${f(side-6)},${f(top)} L${f(x2+8)},${f(top)} Q${f(x2)},${f(top)} ${f(x2)},${f(ey)}"${marker}${cls}/>`;
           mx = (side + x2) / 2; my = top + 2;
+        } else if (shared && Math.abs(y1 - y2) > 24 && this.marks.rings.length) {
+          // Между строками ведём стрелку по полю, чтобы не перечеркнуть союз.
+          const side = x1 + x2 > br.width ? br.width - 6 : 4;
+          const turn = Math.sign(y2 - y1) * 9;
+          const path = [
+            `M${f(x1)},${f(y1)}`,
+            `C${f(x1)},${f(y1-16)} ${f(side)},${f(y1-16)} ${f(side)},${f(y1-10+turn)}`,
+            `L${f(side)},${f(y2-10-turn)}`,
+            `C${f(side)},${f(y2-16)} ${f(x2)},${f(y2-16)} ${f(x2)},${f(y2)}`,
+          ];
+          h += `<path d="${path.join(' ')}"${marker}${cls}/>`;
+          mx = Math.max(26, Math.min(br.width - 26, (x1 + side) / 2));
+          my = y1 - 11;
         } else if (shared || this.marks.arc || bend) {
           const apex = Math.min(y1, y2) - (bend === 'lower' ? 7 : this.marks.arc ? 23 : 16);
           const offset = ((bend === 'lower' ? -1 : bend) || (Math.abs(x1 - x2) < 12 ? -1 : 0)) * 17;
