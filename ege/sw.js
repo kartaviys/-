@@ -1,8 +1,8 @@
 /* Офлайн-кэш: приложение работает без интернета после первого открытия */
-const CACHE = 'egequest-v23';
+const CACHE = 'egequest-v24';
 const ASSETS = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
-  'js/markup.js?v=23', 'js/app.js?v=23', 'js/task1.js?v=23', 'js/kit.js?v=23', 'js/task17.js?v=23', 'js/theory16.js?v=23', 'js/theory18.js?v=23', 'js/theory19.js?v=23', 'js/zachet.js?v=23', 'js/games.js?v=23', 'js/practice-data.js?v=23', 'js/practice16.js?v=23', 'js/practice.js?v=23', 'css/style.css?v=23',
+  'js/markup.js?v=24', 'js/app.js?v=24', 'js/task1.js?v=24', 'js/kit.js?v=24', 'js/task17.js?v=24', 'js/theory16.js?v=24', 'js/theory18.js?v=24', 'js/theory19.js?v=24', 'js/zachet.js?v=24', 'js/games.js?v=24', 'js/practice-data.js?v=24', 'js/practice16.js?v=24', 'js/practice.js?v=24', 'css/style.css?v=24',
   'assets/map-forest.jpg', 'assets/map-hills.jpg', 'assets/map-lake.jpg', 'assets/map-mountains.jpg', 'assets/map-castle.jpg',
   'assets/punctuation.pdf', 'assets/algorithm17.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
   ...['1', '2', '3', '4', '5a', '5b', '6', '7', '8a', '8b', '9', '10'].map((i) => `assets/pr/t16_${i}.jpg`),
