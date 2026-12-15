@@ -6,7 +6,6 @@ const Markup = (() => {
   // Подписи над словами: чем выражен член предложения
   const LABELS = ['ПО', 'ДО', 'прил.', 'прич.', 'деепр.', 'прил.+з.с.', 'несмотря на + з.с.', 'невзирая на + з.с.'];
   let uid = 0;
-  const textMeasure = document.createElement('canvas').getContext('2d');
 
   const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const norm = (w) => w.toLowerCase().replace(/ё/g, 'е');
@@ -136,7 +135,7 @@ const Markup = (() => {
           t.className = 'tok';
           t.dataset.w = it.wi;
           t.innerHTML = (it.pre ? `<span class="p">${esc(it.pre)}</span>` : '') + `<b class="lead-bracket"></b>` +
-            `<span class="w"><span class="lbl"></span><span class="baseline"></span>${esc(it.text)}<span class="lines"></span></span>` +
+            `<span class="w"><span class="lbl"></span>${esc(it.text)}<span class="lines"></span></span>` +
             `<b class="bar-in"></b><b class="trail-bracket"></b>` + (it.punct ? `<span class="p">${esc(it.punct)}</span>` : '');
           if (it.punct) t.classList.add('has-p');
           s.appendChild(t);
@@ -287,51 +286,38 @@ const Markup = (() => {
       }
     }
 
-    ringMarkup() {
-      if (!this.marks.rings.length) return '';
-      // Во время появления карточки её масштаб меняется. Рисуем в координатах SVG.
-      const matrix = this.svg.getScreenCTM();
-      if (!matrix || !matrix.a || !matrix.d) return '';
-      const style = getComputedStyle(this.sentEl);
-      const size = parseFloat(style.fontSize);
-      textMeasure.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-      let markup = '';
+    drawRings() {
+      // Обводка принадлежит самому слову. Координаты карточки и масштаб страницы ей не нужны.
+      const previous = [...this.sentEl.querySelectorAll('.ring-oval')];
+      let count = 0;
       for (const group of this.ringGroups()) {
         const rows = [];
         for (const i of group) {
-          const origin = this.wordEls[i].querySelector('.baseline').getBoundingClientRect();
-          const x = (origin.left - matrix.e) / matrix.a;
-          const y = (origin.top - matrix.f) / matrix.d;
-          // Учитываем боковые поля шрифта, прописные буквы и нижние выносные элементы.
-          const ink = textMeasure.measureText(this.sent.words[i]);
-          const left = x - ink.actualBoundingBoxLeft, right = x + ink.actualBoundingBoxRight;
-          const top = y - ink.actualBoundingBoxAscent, bottom = y + ink.actualBoundingBoxDescent;
+          const token = this.wordEls[i];
+          const word = token.querySelector('.w');
           const row = rows.at(-1);
-          if (!row || Math.abs(row.baseline - y) > 2) {
-            rows.push({ baseline: y, left, right, top, bottom, singleLetter: this.sent.words[i].length === 1 });
+          if (!row || token.offsetTop !== row.token.offsetTop) {
+            rows.push({ token, word, last: word, singleLetter: this.sent.words[i].length === 1 });
           } else {
+            row.last = word;
             row.singleLetter = false;
-            row.right = right;
-            row.top = Math.min(row.top, top);
-            row.bottom = Math.max(row.bottom, bottom);
           }
         }
-        for (const row of rows) {
-          const width = row.right - row.left, height = row.bottom - row.top;
-          const clearance = size * .16;
-          const radius = row.singleLetter
-            ? Math.max(size * .55, Math.hypot(width, height) / 2 + clearance)
-            : Math.max(size * .55, height / 2 + size * .23);
-          // В скруглённых концах овала оставляем зазор даже у углов букв.
-          const safeRadius = radius - clearance;
-          const inset = Math.sqrt(safeRadius ** 2 - (height / 2) ** 2);
-          const halfWidth = row.singleLetter ? radius : radius + Math.max(0, width / 2 - inset);
-          const x = (row.left + row.right) / 2 - halfWidth;
-          const y = (row.top + row.bottom) / 2 - radius;
-          markup += `<rect x="${x}" y="${y}" width="${2 * halfWidth}" height="${2 * radius}" rx="${radius}" class="ring-oval"/>`;
+        for (const { word, last, singleLetter } of rows) {
+          const outline = previous[count++] || document.createElement('span');
+          outline.className = singleLetter ? 'ring-oval ring-circle' : 'ring-oval';
+          if (word === last) {
+            outline.style.removeProperty('--tail');
+          } else {
+            // Доля ширины первого слова не зависит от масштаба и не округляется до целых пикселей.
+            const first = word.getBoundingClientRect();
+            const extra = last.getBoundingClientRect().right - first.right;
+            if (first.width) outline.style.setProperty('--tail', (100 * extra / first.width) + '%');
+          }
+          if (outline.parentElement !== word) word.appendChild(outline);
         }
       }
-      return markup;
+      for (const unused of previous.slice(count)) unused.remove();
     }
 
     alignPatterns() {
@@ -430,7 +416,8 @@ const Markup = (() => {
         }
         if (label) h += `<text x="${f(mx)}" y="${f(my - 4)}" text-anchor="middle" class="arr-q${dep ? ' dep' : ''}">${esc(label)}</text>`;
       }
-      this.svg.innerHTML = h + this.ringMarkup();
+      this.svg.innerHTML = h;
+      this.drawRings();
       // подпись над оборотом из нескольких слов — по центру оборота
       this.wordEls.forEach((t) => { const l = t.querySelector('.lbl'); l.style.left = ''; });
       for (const [k, n] of Object.entries(this.marks.lspan || {})) {
