@@ -30,7 +30,7 @@
   }
   const merge = (a, b) => {
     const r = M.clone(a);
-    for (const k of ['def', 'circ', 'obj', 'cross', 'bars', 'rings', 'rl', 'squareRings', 'boxes', 'links']) r[k] = [...new Set([...(r[k] || []), ...(b[k] || [])])];
+    for (const k of ['def', 'circ', 'obj', 'cross', 'bars', 'rings', 'rl', 'boxes', 'links']) r[k] = [...new Set([...(r[k] || []), ...(b[k] || [])])];
     r.arrows = [...(r.arrows || []), ...(b.arrows || [])];
     r.mem = Object.assign({}, r.mem, b.mem);
     r.labels = Object.assign({}, r.labels, b.labels);
@@ -152,13 +152,10 @@
     (spec.s || []).forEach((x) => { const [w, b] = base(x); const ii = idxs(S, w); ii.forEach((i) => (m.mem[i] = { t: 's', b })); link(ii); });
     (spec.p || []).forEach((x) => { const [w, b] = base(x); const ii = idxs(S, w); ii.forEach((i) => (m.mem[i] = { t: 'p', b })); link(ii); });
     for (const k of ['def', 'circ', 'obj']) (spec[k] || []).forEach((w) => { const ii = idxs(S, w); m[k].push(...ii); link(ii); });
-    for (const [phrases, square] of [[spec.rings, false], [spec.squareRings, true]]) {
-      (phrases || []).forEach((w) => {
-        const ii = idxs(S, w);
-        m.rings.push(...ii);
-        m.rl.push(...ii.slice(1));
-        if (square) m.squareRings.push(ii[0]);
-      });
+    for (const phrase of spec.rings || []) {
+      const ii = idxs(S, phrase);
+      m.rings.push(...ii);
+      m.rl.push(...ii.slice(1));
     }
     if (spec.arc) m.arc = true;
     (spec.boxes || []).forEach((w) => m.boxes.push(...idxs(S, w)));

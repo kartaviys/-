@@ -6,11 +6,12 @@ const Markup = (() => {
   // Подписи над словами: чем выражен член предложения
   const LABELS = ['ПО', 'ДО', 'прил.', 'прич.', 'деепр.', 'прил.+з.с.', 'несмотря на + з.с.', 'невзирая на + з.с.'];
   let uid = 0;
+  const textMeasure = document.createElement('canvas').getContext('2d');
 
   const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const norm = (w) => w.toLowerCase().replace(/ё/g, 'е');
   const clone = (o) => JSON.parse(JSON.stringify(o));
-  const emptyMarks = () => ({ mem: {}, def: [], circ: [], obj: [], cross: [], bars: [], arrows: [], labels: {}, phraseLabels: {}, lspan: {}, rings: [], rl: [], squareRings: [], common: {}, commas: [], gm: {}, boxes: [], links: [] });
+  const emptyMarks = () => ({ mem: {}, def: [], circ: [], obj: [], cross: [], bars: [], arrows: [], labels: {}, phraseLabels: {}, lspan: {}, rings: [], rl: [], common: {}, commas: [], gm: {}, boxes: [], links: [] });
   // Вопросы для подписи над стрелкой
   const COMMON_MEMBER = 'Общий второстепенный член';
   const QUESTIONS = ['какой?', 'какая?', 'какое?', 'какие?', 'что делая?', 'что сделав?', 'как?', 'где?', 'когда?', 'куда?', 'почему?', 'вопреки чему?', 'что?', 'чего?'];
@@ -69,7 +70,6 @@ const Markup = (() => {
       this.readOnly = !!opts.readOnly;
       this.autoCross = !!opts.autoCross;
       this.spanRings = !!opts.spanRings;
-      this.squareRingStarts = opts.squareRingStarts || [];
       this.separateBases = opts.separateBases || [];
       this.romanBases = !!opts.romanBases;
       this.marks = normMarks(opts.marks);
@@ -136,7 +136,7 @@ const Markup = (() => {
           t.className = 'tok';
           t.dataset.w = it.wi;
           t.innerHTML = (it.pre ? `<span class="p">${esc(it.pre)}</span>` : '') + `<b class="lead-bracket"></b>` +
-            `<span class="w"><span class="lbl"></span>${esc(it.text)}<span class="lines"></span></span>` +
+            `<span class="w"><span class="lbl"></span><span class="baseline"></span>${esc(it.text)}<span class="lines"></span></span>` +
             `<b class="bar-in"></b><b class="trail-bracket"></b>` + (it.punct ? `<span class="p">${esc(it.punct)}</span>` : '');
           if (it.punct) t.classList.add('has-p');
           s.appendChild(t);
@@ -250,6 +250,8 @@ const Markup = (() => {
         }
         g.querySelector('.lines').innerHTML = this.lineHtml(joined);
       }
+      // Во время жеста слова должны оставаться под пальцем.
+      if (!this.dragging) this.layoutRings();
       this.el.classList.toggle('has-arrows', m.arrows.length > 0);
       this.alignPatterns();
       this.drawArrows();
@@ -260,6 +262,76 @@ const Markup = (() => {
       const m = this.marks, rl = m.rl || [], gs = [];
       [...m.rings].sort((a, b) => a - b).forEach((i) => { const g = gs[gs.length - 1]; if (g && g[g.length - 1] === i - 1 && rl.includes(i)) g.push(i); else gs.push([i]); });
       return gs;
+    }
+
+    layoutRings() {
+      const groups = this.ringGroups();
+      const signature = groups.map((group) => group.join(',')).join('|');
+      if (signature === this.ringLayout) return;
+      this.ringLayout = signature;
+      for (const wrapper of this.sentEl.querySelectorAll('.ring-phrase')) {
+        wrapper.replaceWith(...wrapper.childNodes);
+      }
+      for (const token of this.wordEls) token.classList.remove('ring-start', 'ring-end');
+      for (const group of groups) {
+        const first = this.wordEls[group[0]], last = this.wordEls[group.at(-1)];
+        first.classList.add('ring-start');
+        last.classList.add('ring-end');
+        if (first === last) continue;
+        // Переносим составной союз целиком вместе с промежутками между словами.
+        const wrapper = document.createElement('span');
+        wrapper.className = 'ring-phrase';
+        first.before(wrapper);
+        const after = last.nextSibling;
+        while (wrapper.nextSibling !== after) wrapper.appendChild(wrapper.nextSibling);
+      }
+    }
+
+    ringMarkup() {
+      if (!this.marks.rings.length) return '';
+      // Во время появления карточки её масштаб меняется. Рисуем в координатах SVG.
+      const matrix = this.svg.getScreenCTM();
+      if (!matrix || !matrix.a || !matrix.d) return '';
+      const style = getComputedStyle(this.sentEl);
+      const size = parseFloat(style.fontSize);
+      textMeasure.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      let markup = '';
+      for (const group of this.ringGroups()) {
+        const rows = [];
+        for (const i of group) {
+          const origin = this.wordEls[i].querySelector('.baseline').getBoundingClientRect();
+          const x = (origin.left - matrix.e) / matrix.a;
+          const y = (origin.top - matrix.f) / matrix.d;
+          // Учитываем боковые поля шрифта, прописные буквы и нижние выносные элементы.
+          const ink = textMeasure.measureText(this.sent.words[i]);
+          const left = x - ink.actualBoundingBoxLeft, right = x + ink.actualBoundingBoxRight;
+          const top = y - ink.actualBoundingBoxAscent, bottom = y + ink.actualBoundingBoxDescent;
+          const row = rows.at(-1);
+          if (!row || Math.abs(row.baseline - y) > 2) {
+            rows.push({ baseline: y, left, right, top, bottom, singleLetter: this.sent.words[i].length === 1 });
+          } else {
+            row.singleLetter = false;
+            row.right = right;
+            row.top = Math.min(row.top, top);
+            row.bottom = Math.max(row.bottom, bottom);
+          }
+        }
+        for (const row of rows) {
+          const width = row.right - row.left, height = row.bottom - row.top;
+          const clearance = size * .16;
+          const radius = row.singleLetter
+            ? Math.max(size * .55, Math.hypot(width, height) / 2 + clearance)
+            : Math.max(size * .55, height / 2 + size * .23);
+          // В скруглённых концах овала оставляем зазор даже у углов букв.
+          const safeRadius = radius - clearance;
+          const inset = Math.sqrt(safeRadius ** 2 - (height / 2) ** 2);
+          const halfWidth = row.singleLetter ? radius : radius + Math.max(0, width / 2 - inset);
+          const x = (row.left + row.right) / 2 - halfWidth;
+          const y = (row.top + row.bottom) / 2 - radius;
+          markup += `<rect x="${x}" y="${y}" width="${2 * halfWidth}" height="${2 * radius}" rx="${radius}" class="ring-oval"/>`;
+        }
+      }
+      return markup;
     }
 
     alignPatterns() {
@@ -345,31 +417,7 @@ const Markup = (() => {
         }
         if (label) h += `<text x="${f(mx)}" y="${f(my - 4)}" text-anchor="middle" class="arr-q${dep ? ' dep' : ''}">${esc(label)}</text>`;
       }
-      // Одна обводка с одинаковыми отступами и толщиной на всех сторонах.
-      const padding = (parseFloat(getComputedStyle(this.sentEl).fontSize) || 18) * .15;
-      const svgRect = this.svg.getBoundingClientRect();
-      for (const group of this.ringGroups()) {
-        const round = !!this.el.closest('#lesson[data-task="16"]');
-        const squared = !round && (this.marks.squareRings.includes(group[0]) || this.squareRingStarts.includes(group[0]));
-        const rows = [];
-        for (const word of group) {
-          const wordEl = this.wordEls[word].querySelector('.w');
-          const range = document.createRange();
-          range.selectNodeContents([...wordEl.childNodes].find((node) => node.nodeType === Node.TEXT_NODE));
-          const rect = range.getBoundingClientRect();
-          const row = rows.at(-1);
-          if (row && Math.abs(row.top - rect.top) < 4) row.right = rect.right;
-          else rows.push({ left: rect.left, right: rect.right, top: rect.top, height: rect.height });
-        }
-        for (const row of rows) {
-          const height = row.height + 2 * padding;
-          const width = row.right - row.left;
-          const w = round ? Math.max(height, width + 4 * padding) : width + 2 * padding;
-          const x = (row.left + row.right - w) / 2 - svgRect.left, y = row.top - svgRect.top - padding;
-          h += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${height.toFixed(1)}" rx="${squared ? 4 : height / 2}" class="ring-oval${squared ? ' square' : ''}"/>`;
-        }
-      }
-      this.svg.innerHTML = h;
+      this.svg.innerHTML = h + this.ringMarkup();
       // подпись над оборотом из нескольких слов — по центру оборота
       this.wordEls.forEach((t) => { const l = t.querySelector('.lbl'); l.style.left = ''; });
       for (const [k, n] of Object.entries(this.marks.lspan || {})) {

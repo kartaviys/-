@@ -324,6 +324,10 @@ h3 { font-size: 1.05rem; margin: 1.2em 0 .5em; font-weight: 800; }
 .board.has-arrows .tok, .board.has-arrows .gap, .board.has-arrows .dig { padding-top: 2.1em; }
 .tok { cursor: pointer; }
 .tok .w { position: relative; display: inline-block; border-radius: 5px; transition: background .2s; }
+.tok .baseline { display: inline-block; width: 0; height: 0; vertical-align: baseline; }
+.ring-phrase { display: inline-block; max-width: 100%; vertical-align: baseline; }
+.tok.ring-start .w { margin-left: .4em; }
+.tok.ring-end .w { margin-right: .4em; }
 .gap { width: .3em; }
 .gap.on { width: .72em; }
 .gap .w { display: inline-block; width: 100%; position: relative; }
@@ -502,7 +506,7 @@ h3 { font-size: 1.05rem; margin: 1.2em 0 .5em; font-weight: 800; }
 .lbl-menu button { padding: 8px 10px; border-radius: 10px; background: var(--violet-ll); color: var(--violet-d); font-weight: 900; font-size: .85rem; }
 .lbl-menu button.del { background: var(--err-l); color: var(--err); }
 .g-lbl { color: #ea580c; font-size: .8rem; font-weight: 900; width: 30px; text-align: center; line-height: 1; }
-.g-ring { display: inline-grid; place-items: center; min-width: 24px; width: max-content; padding-inline: .25em; height: 24px; border-radius: 50%; box-shadow: 0 0 0 2px #f97316; color: var(--ink); font-size: .85rem; font-weight: 800; }
+.g-ring { display: inline-grid; place-items: center; min-width: 24px; width: max-content; padding-inline: .48em; height: 24px; border-radius: 999px; line-height: 1; box-shadow: 0 0 0 2px #f97316; color: var(--ink); font-size: .85rem; font-weight: 800; }
 .g-dashed { height: 0; border-bottom: 2.6px dashed var(--violet); }
 
 /* ===== Задание 17: теория блоками ===== */
