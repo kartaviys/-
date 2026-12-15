@@ -177,7 +177,6 @@
     '8:2': ['стволы', 'намазанные', 'белые'],
     '8:3': ['струны', 'певучие', 'раскалённые'],
   };
-  const doubleForms = new Set(['как', 'так и', 'не только', 'но и', 'не столько', 'сколько']);
 
   const split = (s) => s ? s.split(';') : [];
   function words(sent, phrase) {
@@ -197,7 +196,6 @@
     });
     const unionsList = split(unions);
     const rings = unionsList.map((w) => words(sent, w));
-    const squareRings = rings.filter((_, i) => doubleForms.has(unionsList[i])).map((g) => g[0]);
     const members = hom ? hom.split('|').flatMap((row) => {
       const [types, terms] = row.split(':');
       return split(terms).map((w) => ({ types: types.split('/'), words: words(sent, w) }));
@@ -212,7 +210,7 @@
     for (const [word, code] of extraQuestions[id] || []) questions.push({ at: gap(word), code });
     const common = commonWords[id]?.map((item, i) => i === 0 ? words(sent, item)[0] : item);
     const arrows = common ? groups.map((group) => ({ from: group.p.filter((w) => !/^не$/i.test(sent.words[w])), to: [common[0]], questions: [common[2]] })) : [];
-    return { id, sent, groups, rings, squareRings, members, division, questions, common, arrows,
+    return { id, sent, groups, rings, members, division, questions, common, arrows,
       separateBases: id === '2:0' ? words(sent, 'мельчал') : [],
       definitions: (requiredDefinitions[id] || []).flatMap((word) => words(sent, word)),
       participles: (participles[id] || []).map((phrase) => {
@@ -325,7 +323,7 @@
       const key = current();
       board = new M.Board(host, key.sent, {
         spanRings: true, romanBases: true, useLinks: true, editLinks: true, labels: ['ПО'],
-        squareRingStarts: key.squareRings, separateBases: key.separateBases,
+        separateBases: key.separateBases,
         arrowHint: 'Нажми на сказуемое, затем на общий член и выбери вопрос.',
         marks: state.stage >= 4 ? solvedMarks(key) : state.markings[state.sentence],
         onChange: (marks) => { state.markings[state.sentence] = marks; save(); },
@@ -353,7 +351,6 @@
       }
       if (stage === 1) {
         m.rings = key.rings.flat();
-        m.squareRings = key.squareRings;
         m.rl = key.rings.flatMap((r) => r.slice(1));
       }
       if (stage === 2) {
@@ -406,7 +403,7 @@
         board.readOnly = true;
         const card = h('<div class="stage-comparison"><h3>Верная разметка</h3><div></div></div>');
         extra.replaceChildren(card);
-        const example = new M.Board(card.lastElementChild, key.sent, { marks: solution, useLinks: true, editLinks: true, readOnly: true, romanBases: true, squareRingStarts: key.squareRings, separateBases: key.separateBases });
+        const example = new M.Board(card.lastElementChild, key.sent, { marks: solution, useLinks: true, editLinks: true, readOnly: true, romanBases: true, separateBases: key.separateBases });
         api.foot({ label: 'Дальше', onClick: () => {
           example.ro?.disconnect();
           extra.replaceChildren();
@@ -637,7 +634,7 @@
         ex.keys.forEach((key, i) => {
           const item = h('<li></li>');
           list.appendChild(item);
-          new M.Board(item, key.sent, { marks: solvedMarks(key), readOnly: true, romanBases: true, useLinks: true, editLinks: true, squareRingStarts: key.squareRings, separateBases: key.separateBases });
+          new M.Board(item, key.sent, { marks: solvedMarks(key), readOnly: true, romanBases: true, useLinks: true, editLinks: true, separateBases: key.separateBases });
         });
         host.appendChild(list);
         App.Kit.answerPh(ex.answer, '', { value: state.response, onInput: (value) => { state.response = value; save(); }, digitsOnly: true, revealOnError: true })(extra, api, () => {
@@ -661,7 +658,7 @@
         buttons.forEach((button, j) => button.setAttribute('aria-pressed', String(i === j)));
         reviewedBoard?.ro?.disconnect();
         reviewed.replaceChildren();
-        reviewedBoard = new M.Board(reviewed, key.sent, { marks, readOnly: true, romanBases: true, useLinks: true, editLinks: true, squareRingStarts: key.squareRings, separateBases: key.separateBases });
+        reviewedBoard = new M.Board(reviewed, key.sent, { marks, readOnly: true, romanBases: true, useLinks: true, editLinks: true, separateBases: key.separateBases });
         const explanation = h('<p class="tcard"></p>');
         explanation.textContent = ex.explain[i].replace(/^\d+\)\s*/, '');
         reviewed.appendChild(explanation);
