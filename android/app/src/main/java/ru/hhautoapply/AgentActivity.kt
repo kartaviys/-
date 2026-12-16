@@ -41,6 +41,8 @@ class AgentActivity : ComponentActivity() {
     private lateinit var webBox: FrameLayout
     private var queriesBox: LinearLayout? = null
     private var toggleQueries: Button? = null
+    private lateinit var mailTools: LinearLayout
+    private val toggleLabel get() = if (isTg) "✏️ Сообщение и лимит" else "✏️ Что искать и лимит"
     private var confirmDialog: AlertDialog? = null
 
     private val single get() = intent.getStringExtra(EXTRA_URL) != null
@@ -50,7 +52,7 @@ class AgentActivity : ComponentActivity() {
     private val queriesKey get() = when (target) { "linkedin" -> "linkedin_queries"; "habr" -> "habr_queries"; "hh" -> "queries"; "ods_tg" -> "ods_tg_template"; else -> "q_$target" }
     private val isTg get() = target == "ods_tg"
     private val agentName get() = agentTitle(target)
-    private fun agentTitle(t: String) = when (t) { "linkedin" -> "LinkedIn"; "habr" -> "Хабр Карьера"; "ods_tg" -> "ODS → HR"; "hh", "", "single" -> "hh"; else -> Sites.byKey(t)?.name ?: t }
+    private fun agentTitle(t: String) = when (t) { "linkedin" -> "LinkedIn"; "habr" -> "Хабр Карьера"; "ods_tg" -> "ODS → HR"; "ods_scan" -> "ODS · без отправки"; "hh", "", "single" -> "hh"; else -> Sites.byKey(t)?.name ?: t }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -91,7 +93,9 @@ class AgentActivity : ComponentActivity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(info)
         root.addView(promptView)
-        if (!single) {
+        if (target == "ods_scan") {
+            root.addView(label("По кнопке «Старт» агент откроет вакансии на ods.ai и сохранит контакты. Сообщения не отправляются.", 13f))
+        } else if (!single) {
             // Что искать — прямо здесь, можно редактировать перед стартом
             val queriesBox = vbox(0).apply { setPadding(dp(8), 0, dp(8), 0) }
             this.queriesBox = queriesBox
@@ -100,8 +104,8 @@ class AgentActivity : ComponentActivity() {
                 queriesBox.addView(label("Агент читает ленту вакансий и отбирает подходящие по фильтрам названий и оценке нейросети.", 12f))
             } else if (isTg) {
                 queriesBox.addView(label("Сообщение HR. Подставится: {title} — вакансия, {url} — ссылка, {company}, {name} — ваше имя. " +
-                    "Каждому HR — одно сообщение. Сначала Telegram, затем письма контактам без доступного Telegram. " +
-                    "Для писем подключите почту в разделе ODS. Сохранённые PDF резюме прикладываются автоматически.", 12f))
+                    "Агент сам откроет вакансии на ods.ai и нажмёт «Показать контакт». " +
+                    "Один отклик на HR с вашими PDF. Сначала Telegram, при отсутствии или запрете сообщений — Яндекс Почта.", 12f))
                 queriesBox.addView(queriesField)
             } else {
                 queriesBox.addView(label("Что искать на $agentName — по одной вакансии на строку (ищется по названию):", 12f))
@@ -114,12 +118,12 @@ class AgentActivity : ComponentActivity() {
                 addView(label(if (isTg) "Сообщений за рассылку:" else "Лимит откликов за сессию:", 13f))
                 addView(limitField, LinearLayout.LayoutParams(dp(90), LinearLayout.LayoutParams.WRAP_CONTENT))
             })
-            val toggleQueries = button("✏️ Что искать и лимит (скрыть)") {}
+            val toggleQueries = button("$toggleLabel (скрыть)") {}
             this.toggleQueries = toggleQueries
             toggleQueries.setOnClickListener {
                 val show = queriesBox.visibility != View.VISIBLE
                 queriesBox.visibility = if (show) View.VISIBLE else View.GONE
-                toggleQueries.text = if (show) "✏️ Что искать и лимит (скрыть)" else "✏️ Что искать и лимит (показать)"
+                toggleQueries.text = if (show) "$toggleLabel (скрыть)" else "$toggleLabel (показать)"
             }
             root.addView(toggleQueries)
             root.addView(queriesBox)
@@ -127,6 +131,8 @@ class AgentActivity : ComponentActivity() {
             root.addView(label("Откройте вакансию в окне ниже и нажмите «Старт» — агент откликнется на неё.", 13f)
                 .apply { setPadding(dp(8), 0, dp(8), 0) })
         }
+        mailTools = LinearLayout(this).apply { visibility = View.GONE }
+        root.addView(mailTools)
         root.addView(webBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(row(startBtn, doneBtn, skipBtn))
         root.addView(label("Работает в фоне — экран можно выключить. Нужна помощь (капча, вход) — придёт уведомление.", 11f)
@@ -175,7 +181,7 @@ class AgentActivity : ComponentActivity() {
         if (box.visibility == View.VISIBLE) {
             saveFields()
             box.visibility = View.GONE
-            toggleQueries?.text = "✏️ Что искать и лимит (показать)"
+            toggleQueries?.text = "$toggleLabel (показать)"
         }
     }
 
@@ -192,7 +198,7 @@ class AgentActivity : ComponentActivity() {
     }
 
     private fun saveFields() {
-        if (single || !::queriesField.isInitialized) return
+        if (single || target == "ods_scan" || !::queriesField.isInitialized) return
         limitField.text.toString().trim().toIntOrNull()?.let { Prefs.set(this, limitKey, it.toString()) }
         if (site?.noQuery == true) return
         if (isTg) { queriesField.text.toString().trim().takeIf { it.isNotEmpty() }?.let { Prefs.set(this, queriesKey, it) }; return } // шаблон — как есть, с пустыми строками
@@ -244,6 +250,10 @@ class AgentActivity : ComponentActivity() {
 
     private fun showPrompt(p: AgentEngine.Prompt?) {
         confirmDialog?.dismiss(); confirmDialog = null
+        mailTools.removeAllViews()
+        mailTools.visibility = View.GONE
+        doneBtn.text = "Готово"
+        skipBtn.text = "Пропустить"
         when (p) {
             null -> { promptView.text = ""; doneBtn.isEnabled = false; skipBtn.isEnabled = false }
             is AgentEngine.Prompt.Human -> {
@@ -251,6 +261,21 @@ class AgentActivity : ComponentActivity() {
                 // коротко: что сделать — первой строкой; подробности — по нажатию (▾)
                 promptView.text = "✋ Нужна помощь — сделайте это в окне ниже и нажмите «Готово» (или «Пропустить»). ▾ подробнее\n${p.reason}"
                 doneBtn.isEnabled = true; skipBtn.isEnabled = true
+            }
+            is AgentEngine.Prompt.Mail -> {
+                collapseQueries()
+                promptView.text = "${p.reason}. Проверьте и отправьте письмо вручную на ${p.address}. Кнопки ниже копируют поля."
+                mailTools.visibility = View.VISIBLE
+                fun copy(label: String, value: String) = button(label) {
+                    getSystemService(android.content.ClipboardManager::class.java)
+                        .setPrimaryClip(android.content.ClipData.newPlainText(label, value))
+                    Toast.makeText(this, "Скопировано", Toast.LENGTH_SHORT).show()
+                }
+                mailTools.addView(row(copy("Адрес", p.address), copy("Тема", p.subject), copy("Текст", p.body)))
+                doneBtn.text = "Отправил"
+                skipBtn.text = "Не уверен"
+                doneBtn.isEnabled = true
+                skipBtn.isEnabled = true
             }
             is AgentEngine.Prompt.Confirm -> {
                 promptView.text = "❓ ${p.question}"

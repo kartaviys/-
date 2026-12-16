@@ -132,6 +132,7 @@ class RunWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, p
         fun attention(ctx: Context, reason: String) {
             ensureChannel(ctx)
             val intent = Intent(ctx, AgentActivity::class.java)
+                .putExtra(AgentActivity.EXTRA_TARGET, AgentEngine.target.value)
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             val pi = PendingIntent.getActivity(ctx, 3, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val n = NotificationCompat.Builder(ctx, ATTENTION)

@@ -11,8 +11,8 @@ android {
         applicationId = "ru.hhautoapply"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
         if (providers.gradleProperty("economyStandalone").orNull == "true") {
             applicationIdSuffix = ".economy"
             versionNameSuffix = "-economy"
@@ -74,8 +74,6 @@ dependencies {
     testImplementation("org.json:json:20240303")
     implementation("com.anthropic:anthropic-java:3.3.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("com.sun.mail:android-mail:1.6.8")
-    implementation("com.sun.mail:android-activation:1.6.8")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")

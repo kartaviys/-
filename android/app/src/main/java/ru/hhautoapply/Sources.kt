@@ -267,7 +267,7 @@ object Sources {
                 "работодателя или напишите контакту, письмо можно скопировать кнопкой «Письмо».",
             { _ -> "https://t.me/s/odsjobs" }, ::telegram),
         Source("ods", "ODS Jobs", Kind.ASSISTED, "Россия", true,
-            "Вакансии ODS уже приходят через Telegram-канал ODS #jobs (источник «Telegram-каналы»). " +
+            "Агент на главном экране в разделе ODS сам открывает вакансии и пишет HR через Telegram или Яндекс Почту. " +
                 "Здесь — сайт ods.ai/jobs целиком." + ASSIST_HOWTO,
             { _ -> "https://ods.ai/jobs" }),
         Source("geekjob", "GeekJob", Kind.ASSISTED, "Россия", true,

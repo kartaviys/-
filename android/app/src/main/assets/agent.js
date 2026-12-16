@@ -8,13 +8,13 @@ window.__ag = (function () {
   };
   const clean = t => (t || '').replace(/\s+/g, ' ').trim();
   const odsContactContent = () => {
-    const heading = [...document.querySelectorAll('section > h2')].find(
-      h => vis(h) && /^(контакты|contacts)$/i.test(clean(h.innerText)));
-    const content = heading && heading.nextElementSibling;
+    const headings = [...document.querySelectorAll('section > h2')].filter(
+      h => vis(h) && !h.closest('header,footer,aside,nav,.ck-content') && /^(контакты?|contacts?)$/i.test(clean(h.innerText)));
+    const content = headings.length === 1 && headings[0].nextElementSibling;
     return content && vis(content) ? content : null;
   };
-  const odsRevealButton = content => content && [...content.querySelectorAll('button')].find(
-    b => !b.disabled && vis(b) && /^(показать контакты|show contacts)$/i.test(clean(b.innerText)));
+  const odsRevealButton = content => content && [...content.querySelectorAll('button, [role="button"], a')].find(
+    b => vis(b) && /^(показать контакты?|show contacts?)$/i.test(clean(b.innerText)));
   const contactPath = url => url.pathname.replace(/\/$/, '');
   const onOdsVacancy = expected => location.origin === 'https://ods.ai' &&
     /^\/jobs\/[^/]+$/.test(contactPath(location)) && contactPath(location) === contactPath(new URL(expected));
@@ -192,10 +192,28 @@ window.__ag = (function () {
     },
 
     // ---------- Контакты работодателя в вакансии ODS ----------
+    odsJobs(more) {
+      if (location.origin !== 'https://ods.ai' || contactPath(location) !== '/jobs') return '[]';
+      const jobs = new Map();
+      for (const a of document.querySelectorAll('a[href*="/jobs/"]')) {
+        const path = contactPath(a);
+        if (a.origin !== location.origin || !/^\/jobs\/[a-z0-9_-]+$/i.test(path) || path === '/jobs/create') continue;
+        const title = a.querySelector('h3, h2, [data-job-title]');
+        if (title && vis(title) && clean(title.innerText)) jobs.set(location.origin + path, clean(title.innerText));
+      }
+      if (more && jobs.size) {
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        const button = [...document.querySelectorAll('button')].find(b => vis(b) && !b.disabled &&
+          /^(показать ещё|показать еще|загрузить ещё|show more|load more)$/i.test(clean(b.innerText)));
+        if (button) button.click();
+      }
+      return JSON.stringify(Array.from(jobs, ([url, title]) => ({url, title})));
+    },
     contactsReveal(expected) {
       if (!onOdsVacancy(expected)) return false;
       const button = odsRevealButton(odsContactContent());
-      if (!button) return false;
+      if (!button || button.disabled || button.getAttribute("aria-disabled") === "true") return false;
+      button.scrollIntoView({block: "center"});
       button.click();
       return true;
     },
@@ -204,12 +222,14 @@ window.__ag = (function () {
       if (location.origin === 'https://ods.ai' && contactPath(location) === '/login') return result('login');
       if (!onOdsVacancy(expected) || !document.querySelector('h1')) return result('unavailable');
       const content = odsContactContent();
-      if (!content) return result('ready');
+      if (!content) return result('unavailable');
+      if (content.querySelector('[aria-busy="true"], [role="progressbar"]')) return result('loading');
       if ([...content.querySelectorAll('a[href]')].some(a => vis(a) &&
           a.origin === location.origin && contactPath(a) === '/login')) return result('login');
       if (odsRevealButton(content)) return result('hidden');
 
       const text = content.innerText;
+      if (!clean(text) && !content.querySelector('a[href]')) return result('loading');
       const uniq = a => [...new Set(a.map(x => x.trim()).filter(Boolean))];
       const emailPattern = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
       const emails = text.match(emailPattern) || [];
@@ -240,7 +260,10 @@ window.__ag = (function () {
         while ((match = pattern.exec(withoutEmails)) !== null) addTelegram(match[1]);
       }
       return JSON.stringify({
-        state: 'ready',
+        state: 'ready', title: clean(document.querySelector('h1').innerText),
+        details: [...document.querySelectorAll('.ck-content')].filter(e => !content.contains(e) &&
+          !e.closest('aside, header, footer, nav')).map(e => e.innerText).join('\n').slice(0, 12000),
+        company: clean(document.querySelector('[itemprop="hiringOrganization"]')?.innerText),
         emails: uniq(emails).slice(0, 5), telegrams: uniq(tg).slice(0, 5),
         phones: uniq(phones).slice(0, 3), linkedin: uniq(li).slice(0, 3), apply: uniq(apply).slice(0, 3),
       });

@@ -103,6 +103,8 @@ class BrowserAgent(
     /** Открыть страницу и пройти антибот-проверку. */
     suspend fun open(url: String): Boolean { load(url); return passBlockers() }
 
+    suspend fun requestHelp(reason: String) = human(reason)
+
     suspend fun currentUrl(): String = withContext(Dispatchers.Main) { web.url.orEmpty() }
 
     private fun q(s: String) = JSONObject.quote(s)

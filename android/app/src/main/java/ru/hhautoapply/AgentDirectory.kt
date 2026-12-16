@@ -24,7 +24,7 @@ object AgentDirectory {
         AgentEntry("hh", "hh.ru", Sites.G_RU, "https://hh.ru/account/login"),
         AgentEntry("habr", "Хабр Карьера", Sites.G_RU, "https://career.habr.com/"),
         AgentEntry("ods_tg", "ODS Jobs · контакты HR", Sites.G_RU, "https://ods.ai/jobs",
-            "Обновите вакансии в разделе ODS на главном экране. Здесь можно открыть рассылку по сохранённым контактам."),
+            "Открывает вакансии на ods.ai, показывает контакты и пишет каждому HR один раз в Telegram или Яндекс Почте."),
         AgentEntry("linkedin", "LinkedIn", Sites.G_WORLD, "https://www.linkedin.com/login",
             "Easy Apply по всему миру. Регион задаётся в настройках LinkedIn. Автоматизация может привести к ограничению аккаунта."),
     ) + Sites.all.map { AgentEntry(it.key, it.name, it.group, it.loginUrl, it.note, it.verified) }

@@ -1,0 +1,72 @@
+// node android/tests/ods-browser.cjs [ods-list.html ods-job.html] — only local pages, no network.
+const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
+const {chromium} = require('playwright');
+const asset = name => fs.readFileSync(path.join(__dirname, '../app/src/main/assets', name), 'utf8');
+const agent = asset('agent.js'), mail = asset('yandex-mail.js');
+(async () => {
+  const browser = await chromium.launch({executablePath: process.env.CHROMIUM || '/usr/bin/chromium', args: ['--no-sandbox']});
+  try {
+    const p = await browser.newPage({ viewport: { width:390, height:780 } });
+    let html;
+    await p.route('**/*', r => r.request().isNavigationRequest() ?
+      r.fulfill({status:200, contentType:'text/html; charset=utf-8',body:html}) : r.abort());
+    const open = async (url, fixture) => {
+      html = fixture.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
+      await p.goto(url);
+      await p.evaluate(agent);
+    };
+    const ods = 'https://ods.ai/jobs', job = ods+'/12', list = () => p.evaluate(() => JSON.parse(__ag.odsJobs(false)));
+    const contacts = u => p.evaluate(url => JSON.parse(__ag.contacts(url)), u);
+    if (process.argv[2]) {
+      await open(ods, fs.readFileSync(process.argv[2], 'utf8'));
+      const jobs = await list();
+      console.log('ODS public listing:', jobs.length, jobs[0]);
+      assert.ok(jobs.length > 0 && jobs.every(x => x.title && !x.url.endsWith('/create')));
+      await open(jobs[0].url, fs.readFileSync(process.argv[3], 'utf8'));
+      assert.equal((await contacts(jobs[0].url)).state, 'login');
+    }
+    await open(ods, '<a href="/jobs/12?ref=home"><h3>ML Engineer</h3></a><a href="/jobs/create"><h2>Post</h2></a><a href="https://fake.test/jobs/34"><h3>Other</h3></a>');
+    assert.deepEqual(await list(), [{url:job,title:'ML Engineer'}]);
+    for (const label of ['Показать контакт','Показать контакты','Show contact','Show contacts']) {
+      await open(job,'<h1>ML</h1><header>@profile</header><div class="ck-content">Описание @wrong</div><section><h2>Контакты</h2><div id="details"><button>'+label+'</button></div><div>author@test.example @other</div></section><footer>support@test.example</footer>');
+      assert.equal((await contacts(ods+'/34')).state,'unavailable');
+      assert.equal((await contacts(job)).state,'hidden');
+      await p.evaluate(() => document.querySelector('button').onclick = () => {
+        details.innerHTML='<a href="https://t.me/Example_HR">TG</a> <a href="mailto:hr@example.org">HR</a>';
+      });
+      assert.equal(await p.evaluate(url=>__ag.contactsReveal(url),job),true);
+      const result=await contacts(job);
+      assert.deepEqual(result.telegrams,['https://t.me/example_hr']);
+      assert.deepEqual(result.emails,['hr@example.org']);
+      assert.equal(result.details,'Описание @wrong');
+    }
+    await open(job,'<h1>ML</h1><header>@selfhandle</header>');
+    assert.equal((await contacts(job)).state,'unavailable');
+    await open('https://web.telegram.org/k/#@testhr','<div class="chat"><div class="bubble is-out">https://ods.ai/jobs/99</div><div class="chat-input"><div contenteditable="true" data-peer-id="911"> </div></div></div>');
+    assert.equal(await p.evaluate(()=>__ag.tgPeerFor('testhr')),'911');
+    assert.equal(await p.evaluate(()=>__ag.tgPeerFor('wrong')),'');
+    assert.equal(await p.evaluate(()=>__ag.tgWasMessaged()),'true');
+    const message = {to:'hr@example.org',subject:'ML',text:'Hello!\n\n'+job,files:['CV EN.pdf','резюме RU.pdf']};
+    const step = action => p.evaluate('('+mail+')("'+action+'",'+JSON.stringify(message)+')');
+    const form = '<div class="ComposePopup"><div class="composeYabbles"><input class="composeYabbles__input"></div><input name="subject"><div class="composeWysiwyg" contenteditable="true" style="min-height:30px"></div><input type="file" multiple><div class="Attachments"></div><button>Отправить</button></div>';
+    await open('https://mail.yandex.ru.fake.test/',form);
+    assert.equal(await step('fill'),'login');
+    await open('https://mail.yandex.ru/','<button>Написать</button>');
+    await p.evaluate(f=>document.querySelector('button').onclick=()=>{ document.body.innerHTML=f },form);
+    assert.equal(await step('inbox'),'opened');
+    assert.equal(await step('inbox'),'draft');
+    assert.equal(await step('fill'),'filled');
+    assert.equal(await step('fill'),'draft');
+    assert.equal(await step('check'),'ready');
+    assert.equal(await step('ready'),'wait');
+    await p.evaluate(()=>document.querySelector('.Attachments').innerText='CV EN.pdf резюме RU.pdf');
+    assert.equal(await step('ready'),'ready');
+    await p.evaluate(()=>document.querySelector('.ComposePopup').insertAdjacentHTML('afterbegin','<input name="bcc" type="hidden" value="wrong@example.org">'));
+    assert.equal(await step('send'),'wrong-address');
+    await p.evaluate(()=>{document.querySelector('[name=bcc]').remove(); document.querySelector('button').onclick=()=>{document.body.innerHTML='<div role="status">Письмо отправлено</div>'}});
+    assert.equal(await step('send'),'clicked');
+    assert.equal(await step('sent'),'sent');
+    assert.notEqual(await step('send'),'clicked');
+    console.log('ODS, Telegram and Yandex Mail local checks passed');
+  } finally {await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});

@@ -76,7 +76,7 @@ class AgentsActivity : ComponentActivity() {
                 .putExtra(WebActivity.EXTRA_URL, url)
                 .putExtra(WebActivity.EXTRA_SOURCE, entry.name))
         }
-        val agent = button(if (entry.key == "ods_tg") "Рассылка HR" else "Агент") {
+        val agent = button(if (entry.key == "ods_tg") "Агент ODS" else "Агент") {
             startActivity(Intent(this, AgentActivity::class.java)
                 .putExtra(AgentActivity.EXTRA_TARGET, entry.key)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))

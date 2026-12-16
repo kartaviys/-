@@ -81,22 +81,17 @@ class MainActivity : ComponentActivity() {
             button("🤖 Агент Хабр") { openAgent("habr") },
         ))
 
-        // ---------- 4. ODS — просто сохраняем вакансии ----------
         box.addView(header("4. ODS — вакансии и контакты HR"))
         box.addView(row(
-            button("Обновить вакансии ODS") { refreshOds() },
+            button("Войти на ODS") { openLogin(Ods.JOBS, "ODS (кнопка «Войти» вверху)") },
             button("📌 Сохранённые") { showSaved() },
         ))
         box.addView(row(
-            button("Войти на ODS") { openLogin("https://ods.ai/", "ODS (кнопка «Войти» вверху)") },
-            button("📇 Найти контакты HR") { enrichOds() },
+            button("Войти в Telegram") { openLogin("https://web.telegram.org/k/", "Telegram Web") },
+            button("Войти в Яндекс Почту") { openLogin(YandexMail.HOME, "Яндекс Почта") },
         ))
-        // Рассылка HR — отдельной кнопкой, сама не запускается
-        box.addView(row(
-            button("Войти в Telegram") { openLogin("https://web.telegram.org/k/", "Telegram Web (вход по номеру, код придёт в Telegram)") },
-            button("Подключить почту") { startActivity(Intent(this, OdsMailActivity::class.java)) },
-        ))
-        box.addView(button("✉️ Рассылка HR") { openAgent("ods_tg") })
+        box.addView(button("📇 Найти контакты без отправки") { openAgent("ods_scan") })
+        box.addView(button("✉️ Агент ODS → Telegram и Яндекс Почта") { openAgent("ods_tg") })
 
         val featured = Sites.featured
         box.addView(header("5. ${featured.name} · ОАЭ"))
@@ -210,48 +205,10 @@ class MainActivity : ComponentActivity() {
         .putExtra(WebActivity.EXTRA_URL, url)
         .putExtra(WebActivity.EXTRA_SOURCE, site))
 
-    private fun refreshOds() {
-        toast("Обновляю вакансии ODS…")
-        lifecycleScope.launch {
-            try {
-                val r = withContext(Dispatchers.IO) { Ods.refresh(this@MainActivity) { RunLog.add(this@MainActivity, it) } }
-                toast("ODS: новых вакансий ${r.added} (просмотрено постов ${r.seen}). Ищу контакты HR…")
-                enrichOds()
-            } catch (e: Exception) {
-                toast("ODS: ошибка — ${e.message}")
-            }
-        }
-    }
-
-    /** Открывает страницы сохранённых вакансий на ods.ai и собирает контакты HR (нужен вход на ODS, если сайт попросит). */
-    private fun enrichOds() {
-        lifecycleScope.launch {
-            try {
-                val r = withContext(Dispatchers.IO) { Ods.enrichContacts(this@MainActivity) { RunLog.add(this@MainActivity, it) } }
-                when {
-                    r.busy -> toast("Поиск контактов или агент уже запущен. Повторите после завершения.")
-                    r.needLogin -> AlertDialog.Builder(this@MainActivity)
-                        .setTitle("Нужен вход на ODS")
-                        .setMessage("Контакты HR на ods.ai видны только после входа. Нажмите «Войти», войдите своим аккаунтом ODS, затем снова «📇 Найти контакты HR».")
-                        .setPositiveButton("Войти") { _, _ -> openLogin("https://ods.ai/", "ODS (кнопка «Войти» вверху)") }
-                        .setNegativeButton("Позже", null).show()
-                    r.checked == 0 && r.unavailable == 0 -> toast("ODS: новых вакансий для поиска контактов нет")
-                    else -> {
-                        val retry = if (r.unavailable > 0) ". Не удалось проверить: ${r.unavailable}" else ""
-                        toast("ODS: контакты HR найдены в ${r.withContacts} из ${r.checked} проверенных вакансий$retry")
-                        showSaved()
-                    }
-                }
-            } catch (e: Exception) {
-                toast("ODS контакты: ошибка — ${e.message}")
-            }
-        }
-    }
-
     private fun showSaved() {
         lifecycleScope.launch {
             val apps = withContext(Dispatchers.IO) { Db(this@MainActivity).list("status = 'saved'") }
-            if (apps.isEmpty()) { toast("Сохранённых вакансий пока нет — нажмите «Обновить вакансии ODS»"); return@launch }
+            if (apps.isEmpty()) { toast("Сохранённых вакансий пока нет — нажмите «Найти контакты без отправки»"); return@launch }
             val names = apps.map {
                 val mark = when {
                     it.note.startsWith("контакты: написали HR") || it.note == "контакты: этому HR уже писали" -> "✉️ "

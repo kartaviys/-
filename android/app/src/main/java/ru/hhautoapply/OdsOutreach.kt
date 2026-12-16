@@ -3,7 +3,6 @@ package ru.hhautoapply
 import android.content.Context
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import java.io.File
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
@@ -14,6 +13,8 @@ object OdsOutreach {
     private const val uncertainNote = "контакты: отправка HR не подтверждена"
     private val telegramPattern = Regex("^(?:https?://(?:www\\.)?(?:t\\.me|telegram\\.me)/|@)?([a-z0-9_]{5,32})/?(?:[?#][^\\s]*)?$", RegexOption.IGNORE_CASE)
     private val emailPattern = Regex("[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\\.[a-z0-9-]+)+", RegexOption.IGNORE_CASE)
+
+    fun isProtected(v: Application) = v.note.startsWith(sentNote) || v.note == duplicateNote || v.note == uncertainNote
 
     fun email(value: String): String? = value.trim().let {
         if (it.length <= 254 && emailPattern.matches(it)) it.lowercase() else null
@@ -68,12 +69,17 @@ object OdsOutreach {
     }
 
     suspend fun run(
-        ctx: Context, browser: BrowserAgent, status: (String) -> Unit, confirm: suspend (String) -> Boolean,
+        ctx: Context, browser: BrowserAgent, vacancies: List<Application>, status: (String) -> Unit, confirm: suspend (String) -> Boolean,
     ): String = Db(ctx).use { db ->
-        val mail = OdsMail.load(ctx)
-        val ownEmails = listOfNotNull(email(Prefs.get(ctx, "email")), mail?.address).toSet()
-        val vacancies = db.list("status = 'saved' AND channel = 'ods'")
-        val groups = groups(vacancies, Prefs.get(ctx, "telegram"), ownEmails)
+        val ownEmails = setOfNotNull(email(Prefs.get(ctx, "email")))
+        val ownTelegram = Prefs.get(ctx, "telegram")
+        // Старые отправки могли быть сделаны до появления журнала адресатов.
+        val previous = db.list("status = 'saved' AND channel = 'ods'").filter(::isProtected)
+        for (group in groups(previous, ownTelegram, ownEmails)) {
+            db.rememberOds(group.keys, "history:" + group.recipients.first().vacancy.vacancyId,
+                sent = group.recipients.any { it.vacancy.note != uncertainNote })
+        }
+        val groups = groups(vacancies, ownTelegram, ownEmails)
         val history = db.odsHistory()
         val todo = groups.filter { group ->
             val legacy = group.recipients.any { it.vacancy.note.startsWith(sentNote) }
@@ -93,7 +99,7 @@ object OdsOutreach {
         val mailCap = Prefs.int(ctx, "ods_mail_daily_limit").coerceAtLeast(1)
         val template = Prefs.get(ctx, "ods_tg_template")
         val name = Prefs.get(ctx, "name")
-        val attachments = listOf("ru", "en").map { File(ctx.filesDir, "resume_$it.pdf") }.filter { it.isFile }
+        val attachments = AgentEngine.resumeFiles(ctx)
         if (todo.isNotEmpty() && attachments.isEmpty()) RunLog.add(ctx, "ODS: PDF резюме не загружены, отправка будет без вложений")
 
         fun text(v: Application): String {
@@ -115,7 +121,7 @@ object OdsOutreach {
         if (telegramReady) {
             for ((index, group) in forTelegram.withIndex()) {
                 coroutineContext.ensureActive()
-                if (telegramSent >= limit || db.odsSentToday("telegram") >= telegramCap) break
+                if (telegramSent + unknown >= limit || db.odsSentToday("telegram") >= telegramCap) break
                 val recipient = group.recipients.first { it.telegram.isNotEmpty() }
                 val handle = recipient.telegram.first()
                 val v = recipient.vacancy
@@ -179,43 +185,56 @@ object OdsOutreach {
         }
 
         val emailQueue = forEmail.filter { group -> group.recipients.any { it.email.isNotEmpty() } }
-        if (mail != null) {
-            for (group in emailQueue) {
-                coroutineContext.ensureActive()
-                if (telegramSent + emailSent >= limit || db.odsSentToday("email") >= mailCap) break
-                val recipient = group.recipients.first { it.email.isNotEmpty() }
-                val address = recipient.email.first()
-                val v = recipient.vacancy
-                val claim = UUID.randomUUID().toString()
-                if (!confirm("Отправить письмо на $address по вакансии «${v.title}»?")) continue
-                if (!db.reserveOds(group.keys, claim, "email")) continue
-                status("Почта: $address — «${v.title}»")
-                val result = OdsMail.send(mail, address, "Отклик на вакансию «${v.title}»", text(v), attachments)
-                when (result) {
-                    OdsMail.Result.SENT -> {
-                        db.finishOds(claim, v.vacancyId, "email")
-                        markGroup(db, group, duplicateNote, v.vacancyId)
-                        emailSent++
+        var mailIssue = ""
+        if (emailQueue.isNotEmpty() && telegramSent + unknown < limit && db.odsSentToday("email") < mailCap) {
+            val mail = YandexMail(ctx, browser, status)
+            browser.desktopMode(true)
+            try {
+                for (group in emailQueue) {
+                    coroutineContext.ensureActive()
+                    if (telegramSent + emailSent + unknown >= limit || db.odsSentToday("email") >= mailCap) break
+                    val recipient = group.recipients.first { it.email.isNotEmpty() }
+                    val address = recipient.email.first()
+                    val v = recipient.vacancy
+                    val claim = UUID.randomUUID().toString()
+                    if (!confirm("Отправить письмо на $address по вакансии «${v.title}»?")) continue
+                    status("Почта: $address — «${v.title}»")
+                    val result = mail.send(address, "Отклик на вакансию «${v.title}»", text(v), attachments.map { it.name }) {
+                        db.reserveOds(group.keys, claim, "email")
                     }
-                    OdsMail.Result.UNCONFIRMED -> {
-                        unknown++
-                        markGroup(db, group, uncertainNote)
+                    when (result) {
+                        YandexMail.Result.SENT -> {
+                            db.finishOds(claim, v.vacancyId, "email")
+                            markGroup(db, group, duplicateNote, v.vacancyId)
+                            emailSent++
+                        }
+                        YandexMail.Result.UNCONFIRMED -> {
+                            unknown++
+                            markGroup(db, group, uncertainNote)
+                        }
+                        YandexMail.Result.UNAVAILABLE -> {
+                            mailIssue = mail.issue
+                            db.markOds(v.vacancyId, "контакты: $mailIssue")
+                        }
+                        YandexMail.Result.ALREADY -> continue
                     }
-                    OdsMail.Result.UNAVAILABLE -> db.releaseOds(claim)
+                    RunLog.add(ctx, "• [ODS → почта] $address — ${v.title}: " + when (result) {
+                        YandexMail.Result.SENT -> "отправлено"
+                        YandexMail.Result.UNCONFIRMED -> "отправка не подтверждена"
+                        YandexMail.Result.UNAVAILABLE -> mailIssue
+                        YandexMail.Result.ALREADY -> "уже обработано"
+                    })
+                    if (result != YandexMail.Result.SENT) break
                 }
-                RunLog.add(ctx, "• [ODS → почта] $address — ${v.title}: " + when (result) {
-                    OdsMail.Result.SENT -> "отправлено"
-                    OdsMail.Result.UNCONFIRMED -> "отправка не подтверждена"
-                    OdsMail.Result.UNAVAILABLE -> "подключение или подготовка письма не удались"
-                })
-                if (result == OdsMail.Result.UNAVAILABLE) break
+            } finally {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { browser.desktopMode(false) }
             }
         }
         val summary = buildString {
             append("ODS: Telegram — $telegramSent, почта — $emailSent.")
             if (todo.isEmpty()) append(" Новых получателей нет.")
             if (unknown > 0) append(" Не подтверждено: $unknown. Проверьте историю отправок.")
-            if (mail == null && emailQueue.isNotEmpty()) append(" Для отправки писем подключите почту.")
+            if (mailIssue.isNotEmpty()) append(" $mailIssue")
         }
         RunLog.add(ctx, summary)
         status(summary)

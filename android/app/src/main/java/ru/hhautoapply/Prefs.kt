@@ -29,12 +29,12 @@ object Prefs {
             Field("habr_daily_limit", "Откликов на Хабре в сутки", FieldType.NUMBER, "60"),
             Field("habr_daily_auto", "Запускать агента Хабра в ежедневном автозапуске", FieldType.BOOL, "false"),
         )),
-        Section("ODS → рассылка HR", listOf(
+        Section("ODS → Telegram и Яндекс Почта", listOf(
             Field("ods_tg_template", "Текст сообщения HR ({title} — вакансия, {url} — ссылка, {company}, {name} — ваше имя)", FieldType.MULTILINE,
                 "Добрый день! Пишу по поводу вакансии «{title}»: {url}\nПрошу рассмотреть мою кандидатуру. Резюме на русском и английском — во вложении.\n\n{name}"),
             Field("limit_ods_tg", "Сообщений за одну рассылку", FieldType.NUMBER, "15"),
             Field("ods_tg_daily_limit", "Сообщений в сутки (Telegram банит за массовые сообщения незнакомым)", FieldType.NUMBER, "25"),
-            Field("ods_mail_daily_limit", "Писем HR в сутки", FieldType.NUMBER, "15"),
+            Field("ods_mail_daily_limit", "Писем через Яндекс Почту в сутки", FieldType.NUMBER, "15"),
             Field("ods_tg_delay_min", "Пауза между сообщениями: от, сек", FieldType.NUMBER, "45"),
             Field("ods_tg_delay_max", "Пауза между сообщениями: до, сек", FieldType.NUMBER, "120"),
             Field("ods_tg_confirm", "Спрашивать подтверждение перед каждым сообщением", FieldType.BOOL, "false"),
@@ -199,6 +199,11 @@ object Prefs {
 
     /** Обновления настроек между версиями: старые OR-запросы заменяем на простые. */
     fun migrate(ctx: Context) {
+        // Старое подключение больше не используется. Куки входа и историю откликов сохраняем.
+        if (sp(ctx).contains("ods_smtp_connection")) {
+            sp(ctx).edit().remove("ods_smtp_connection").apply()
+            runCatching { java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry("ods-smtp") }
+        }
         val q = sp(ctx).getString("queries", null)
         if (q != null && q.contains(" OR ")) sp(ctx).edit().remove("queries").apply()
         val e = sp(ctx).edit()

@@ -17,7 +17,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -32,10 +31,10 @@ object AgentEngine {
     sealed class Prompt {
         data class Human(val reason: String) : Prompt()
         data class Confirm(val question: String) : Prompt()
+        data class Mail(val address: String, val subject: String, val body: String, val reason: String) : Prompt()
     }
 
     val status = MutableStateFlow("Агент не запущен")
-    private val pageLoads = MutableStateFlow(0)
     val running = MutableStateFlow(false)
     /** Какой агент сейчас работает: "hh" или "linkedin" ("" — никакой). */
     val target = MutableStateFlow("")
@@ -52,7 +51,18 @@ object AgentEngine {
 
     // ---------- браузер ----------
     @SuppressLint("SetJavaScriptEnabled")
-    /** true — выбор файла отдаёт оба PDF резюме (рассылка в Telegram). */
+    fun resumeFiles(app: Context): List<File> {
+        // копии с понятными именами — так их и увидит HR: «Имя — резюме RU.pdf», «Name — CV EN.pdf»
+        val dir = File(app.filesDir, "tg").apply { mkdirs() }
+        val who = Prefs.get(app, "name").replace(Regex("[\\\\/:*?\"<>|]"), "").trim()
+        return listOf("ru", "en").mapNotNull { lang ->
+            val src = File(app.filesDir, "resume_$lang.pdf").takeIf { it.exists() } ?: return@mapNotNull null
+            val nice = (if (who.isNotBlank()) "$who — " else "") + if (lang == "ru") "резюме RU.pdf" else "CV EN.pdf"
+            File(dir, nice).also { src.copyTo(it, overwrite = true) }
+        }
+    }
+
+    /** PDF для Telegram Web и Яндекс Почты. */
     @Volatile var attachBoth = false
 
     suspend fun ensureWeb(ctx: Context): WebView = withContext(Dispatchers.Main) {
@@ -65,21 +75,19 @@ object AgentEngine {
             w.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                     request.url.scheme != "http" && request.url.scheme != "https"
-                override fun onPageFinished(view: WebView, url: String) { agent?.onPageFinished(); pageLoads.value = pageLoads.value + 1 }
+                override fun onPageFinished(view: WebView, url: String) { agent?.onPageFinished() }
             }
             w.webChromeClient = object : WebChromeClient() {
                 override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
                     val app = view.context.applicationContext
-                    // Рассылка HR в Telegram: оба резюме (русское и английское) одним выбором
-                    if (attachBoth) {
-                        // копии с понятными именами — так их и увидит HR: «Имя — резюме RU.pdf», «Name — CV EN.pdf»
-                        val dir = File(app.filesDir, "tg").apply { mkdirs() }
-                        val who = Prefs.get(app, "name").replace(Regex("[\\\\/:*?\"<>|]"), "").trim()
-                        val files = listOf("ru", "en").mapNotNull { lang ->
-                            val src = File(app.filesDir, "resume_$lang.pdf").takeIf { it.exists() } ?: return@mapNotNull null
-                            val nice = (if (who.isNotBlank()) "$who — " else "") + if (lang == "ru") "резюме RU.pdf" else "CV EN.pdf"
-                            File(dir, nice).also { src.copyTo(it, overwrite = true) }
+
+                    if (target.value == "ods_tg" || target.value == "ods_scan") {
+                        val uri = Uri.parse(view.url.orEmpty())
+                        if (!attachBoth || uri.scheme != "https" || uri.host !in setOf("mail.yandex.ru", "mail.yandex.com", "web.telegram.org")) {
+                            callback.onReceiveValue(null)
+                            return true
                         }
+                        val files = resumeFiles(app)
                         val pick = if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) files else files.take(1)
                         callback.onReceiveValue(pick.map { FileProvider.getUriForFile(app, "${app.packageName}.files", it) }.toTypedArray().takeIf { it.isNotEmpty() })
                         return true
@@ -114,44 +122,10 @@ object AgentEngine {
         keepSize(w)
     }
 
-    // ---------- чтение контактов со страницы (ODS) — без нейросети ----------
-    private val agentJsCache = mutableMapOf<String, String>()
-
-    private suspend fun evalJs(w: WebView, code: String): String = withContext(Dispatchers.Main) {
-        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
-            w.evaluateJavascript(code) { r -> if (cont.isActive) cont.resumeWith(Result.success(r ?: "null")) }
-        }
-    }
-
-    /** Открывает страницу во встроенном браузере (с вашими входами на сайты) и достаёт контакты HR. null — агент занят. */
-    suspend fun readContacts(ctx: Context, url: String): JSONObject? {
-        if (running.value) return null
-        val w = ensureWeb(ctx)
-        val js = agentJsCache.getOrPut("agent") { ctx.assets.open("agent.js").bufferedReader().readText() }
-        val before = withContext(Dispatchers.Main) {
-            if (running.value) return@withContext null
-            pageLoads.value.also { w.loadUrl(url) }
-        } ?: return null
-        withTimeoutOrNull(30_000) { pageLoads.first { it > before } } ?: return JSONObject()
-        delay(2500)
-        if (running.value) return null
-
-        val expected = JSONObject.quote(url)
-        suspend fun grab(): JSONObject {
-            val raw = evalJs(w, js + "\nwindow.__ag.contacts($expected)")
-            return runCatching { JSONObject(org.json.JSONTokener(raw).nextValue() as String) }.getOrDefault(JSONObject())
-        }
-        var c = grab()
-        if (c.optString("state") == "hidden" && !running.value &&
-            evalJs(w, "window.__ag && window.__ag.contactsReveal($expected)") == "true") {
-            delay(1000)
-            if (running.value) return null
-            c = grab()
-        }
-        return c.takeUnless { running.value }
-    }
-
     // ---------- вопросы к человеку ----------
+    suspend fun manualMail(ctx: Context, request: Prompt.Mail) =
+        ask(ctx, request, "Яндекс Почта — проверьте письмо в окне агента")
+
     private suspend fun ask(ctx: Context, p: Prompt, text: String): Boolean {
         val d = CompletableDeferred<Boolean>()
         answer = d
@@ -219,7 +193,7 @@ object AgentEngine {
      */
     suspend fun run(ctx: Context, single: Boolean, source: String = "", target: String = "hh"): String {
         if (!running.compareAndSet(expect = false, update = true)) {
-            val name = when (this.target.value) { "linkedin" -> "LinkedIn"; "habr" -> "Хабр Карьера"; "ods_tg" -> "ODS → HR"; "hh" -> "hh"; else -> Sites.byKey(this.target.value)?.name ?: "hh" }
+            val name = when (this.target.value) { "linkedin" -> "LinkedIn"; "habr" -> "Хабр Карьера"; "ods_tg", "ods_scan" -> "ODS → HR"; "hh" -> "hh"; else -> Sites.byKey(this.target.value)?.name ?: "hh" }
             val msg = "Уже работает агент $name — сначала остановите его"
             RunLog.add(ctx, msg)
             return msg
@@ -236,7 +210,7 @@ object AgentEngine {
                 single -> runSingle(ctx, a, llm, source)
                 target == "linkedin" -> try { a.desktopMode(true); runLinkedIn(ctx, a, llm) } finally { a.desktopMode(false) }
                 target == "habr" -> runHabr(ctx, a, llm)
-                target == "ods_tg" -> runOdsOutreach(ctx, a)
+                target == "ods_tg" || target == "ods_scan" -> runOdsOutreach(ctx, a, target == "ods_scan")
                 Sites.byKey(target) != null -> runSite(ctx, a, llm, Sites.byKey(target)!!)
                 else -> runSession(ctx, a, llm)
             }
@@ -363,10 +337,14 @@ object AgentEngine {
         summary
     }
 
-    private suspend fun runOdsOutreach(ctx: Context, browser: BrowserAgent): String {
+    private suspend fun runOdsOutreach(ctx: Context, browser: BrowserAgent, preview: Boolean): String {
+        val scan = Ods.scan(ctx, browser) { status.value = it }
+        RunLog.add(ctx, scan.summary)
+        status.value = scan.summary
+        if (preview || scan.vacancies.isEmpty()) return scan.summary
         attachBoth = true
         try {
-            return OdsOutreach.run(ctx, browser, status = { status.value = it }) { question ->
+            return OdsOutreach.run(ctx, browser, scan.vacancies, status = { status.value = it }) { question ->
                 !needConfirm(ctx, "ods_tg") || ask(ctx, Prompt.Confirm(question), question)
             }
         } finally {
