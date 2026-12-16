@@ -23,7 +23,7 @@ import kotlin.random.Random
 enum class Outcome { DONE, HUMAN_DONE, SKIPPED, FAILED }
 
 /** На что откликаемся. */
-data class AgentGoal(val title: String, val employer: String, val letter: String, val language: String)
+data class AgentGoal(val title: String, val employer: String, val letter: String, val language: String, val international: Boolean = false)
 
 /**
  * Браузерный агент: управляет WebView как человек.
@@ -108,7 +108,7 @@ class BrowserAgent(
     private fun q(s: String) = JSONObject.quote(s)
 
     // ---------- универсальный агент ----------
-    private fun systemPrompt(resumeTitle: String) = """
+    private fun systemPrompt(resumeTitle: String, international: Boolean) = """
 Ты — агент, который управляет браузером, чтобы откликнуться на вакансию от лица кандидата.
 Каждый шаг тебе дают: цель, профиль кандидата, письмо, историю твоих действий и снимок страницы
 (список интерактивных элементов с id, у некоторых есть data-qa в поле qa, и видимый текст).
@@ -119,7 +119,7 @@ class BrowserAgent(
   (если предлагают выбор), вставить сопроводительное письмо, ответить на вопросы анкеты и отправить.
 - Чтобы вставить письмо целиком, используй type с text "{{LETTER}}" — оно подставится само.
 - Ответы на вопросы анкеты — только факты из резюме и профиля, коротко, от первого лица.
-- Любой вопрос о зарплате или ожиданиях по доходу: строго "$salary".
+- ${if (international) "Для вопросов о зарплате, валюте, визе и разрешении на работу вызывай human. Не выбирай ответы наугад." else "Любой вопрос о зарплате или ожиданиях по доходу: строго \"$salary\"."}
 - Всегда помни о кандидате (используй в ответах на вопросы анкеты): $facts
   Вопрос про военный билет / воинский учёт — ответ «да, военный билет есть». Вопрос про формат работы (офис, гибрид,
   удалёнка, график) — кандидат готов к любому формату; выбирай вариант, который предлагает работодатель, или «любой».
@@ -170,12 +170,12 @@ class BrowserAgent(
         for (step in 1..maxSteps) {
             if (!passBlockers()) return Outcome.SKIPPED
             if (step > 1 && guard != null) guard()?.let { return it }
-            call("window.__ag.fillSalary(${q(salary)})")
+            if (!g.international) call("window.__ag.fillSalary(${q(salary)})")
             val snap = try { JSONObject(call("window.__ag.snapshot()")) } catch (e: Exception) {
                 delay(2000); continue
             }
             val d = try {
-                withContext(Dispatchers.IO) { llm().completeJson(systemPrompt(resumeTitle), userPrompt(g, snap, history), 1500) }
+                withContext(Dispatchers.IO) { llm().completeJson(systemPrompt(resumeTitle, g.international), userPrompt(g, snap, history), 1500) }
             } catch (e: StopSessionException) { throw e }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) {
@@ -208,6 +208,11 @@ class BrowserAgent(
                 }
                 "type" -> {
                     val label = el?.optString("text").orEmpty() + " " + el?.optString("name").orEmpty()
+                    if (g.international && Text.salary.containsMatchIn(label)) {
+                        return if (human("Уточните сумму и валюту на сайте и завершите отклик вручную. После отправки нажмите «Готово».")) {
+                            Outcome.HUMAN_DONE
+                        } else Outcome.SKIPPED
+                    }
                     val value = when {
                         Text.salary.containsMatchIn(label) -> salary
                         text.contains("{{LETTER}}") -> text.replace("{{LETTER}}", g.letter)
@@ -680,8 +685,25 @@ class BrowserAgent(
             val url = it.optString("url")
             SiteLink(it.optString("id").ifBlank { idOf(url) }, url, it.optString("title"), it.optBoolean("applied"))
         }
+        if (def.strict) return found.filter { it.id.isNotBlank() && def.accepts(it.url, it.id) }
         if (found.isNotEmpty()) return found
         return pickLinksWithLlm(llm, def)
+    }
+
+    data class SiteJob(val title: String, val employer: String, val description: String)
+
+    suspend fun siteJob(def: SiteDef, link: SiteLink): SiteJob? {
+        if (!def.strict) return SiteJob(link.title.ifBlank { pageTitle() }.take(150), "", call("window.__ag.bodyText()"))
+        repeat(4) {
+            if (!def.accepts(currentUrl(), link.id)) return null
+            val raw = call("window.__ag.siteJob(${q(def.key)}, ${q(def.link.pattern)}, ${q(link.id)})")
+            val data = try { JSONObject(raw) } catch (_: org.json.JSONException) { null }
+            if (data != null && data.optString("title").isNotBlank() && data.optString("description").isNotBlank()) {
+                return SiteJob(data.getString("title"), data.optString("company"), data.getString("description"))
+            }
+            delay(650)
+        }
+        return null
     }
 
     private suspend fun pickLinksWithLlm(llm: Llm, def: SiteDef): List<SiteLink> {

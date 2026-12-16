@@ -278,8 +278,7 @@ object AgentEngine {
     }
 
     /** Общий агент сайта (SuperJob, сайты компаний, США, ОАЭ, Европа): поиск → вакансия → проверка → письмо → отклик. */
-    private suspend fun runSite(ctx: Context, a: BrowserAgent, llm: Llm, def: SiteDef): String {
-        val db = Db(ctx)
+    private suspend fun runSite(ctx: Context, a: BrowserAgent, llm: Llm, def: SiteDef): String = Db(ctx).use { db ->
         val limit = Sites.limit(ctx, def).coerceAtLeast(1)
         val dailyCap = Prefs.int(ctx, "site_daily_limit").coerceAtLeast(1)
         val include = Prefs.list(ctx, "title_include")
@@ -292,6 +291,7 @@ object AgentEngine {
             if (db.appliedTodayIn(def.key) >= dailyCap) { RunLog.add(ctx, "${def.name}: дневной лимит ($dailyCap) достигнут"); return true }
             return false
         }
+        val handled = mutableSetOf<String>()
         val queries = if (def.noQuery) listOf("") else Sites.queries(ctx, def)
         queries@ for (query in queries) {
             val pageSeen = mutableSetOf<String>()
@@ -299,14 +299,17 @@ object AgentEngine {
                 coroutineContext.ensureActive()
                 if (capReached()) break@queries
                 val links = a.siteSearch(def, query, page, llm) ?: break@queries
-                if (links.isEmpty()) break
-                if (links.count { pageSeen.add(it.id) } == 0) break
-                links.filter { it.applied }.forEach { db.markAppliedElsewhere("${def.key}:${it.id}", it.title, it.url, def.key) }
-                val fresh = links.filter {
-                    !it.applied && !db.seen("${def.key}:${it.id}") &&
-                        (it.title.isBlank() || Text.titleOk(it.title, include, exclude))
+                if (links.isEmpty()) {
+                    if (page == 0) RunLog.add(ctx, "${def.name}: нет карточек по запросу «$query». Проверьте вход и фильтры.")
+                    break
                 }
-                Timing.listing(ctx, def.key, links.filter { !it.applied && !db.seen("${def.key}:${it.id}") }.map { it.id to (it in fresh) })
+                if (links.count { pageSeen.add(it.id) } == 0) break
+                links.filter { it.applied }.forEach {
+                    db.markAppliedElsewhere("${def.key}:${it.id}", it.title, it.url, def.key)
+                }
+                val unseen = links.filter { !it.applied && handled.add(it.id) && !db.seenOnSite(def.key, it.id) }
+                val fresh = unseen.filter { it.title.isBlank() || Text.titleOk(it.title, include, exclude) }
+                Timing.listing(ctx, def.key, unseen.map { it.id to (it in fresh) })
                 RunLog.add(ctx, "${def.name} ${if (query.isBlank()) "лента" else "«$query»"}, стр. ${page + 1}: вакансий ${links.size}, новых подходящих ${fresh.size}")
                 for (v in fresh) {
                     coroutineContext.ensureActive()
@@ -315,24 +318,41 @@ object AgentEngine {
                     Timing.begin(ctx, def.key)
                     status.value = "${def.name}: «${v.title.ifBlank { "вакансия" }}» (откликов $done из $limit)"
                     if (!a.open(v.url)) { db.record(id, v.title, "", v.url, v.url, "", "manual", def.key, error = "не открылась"); continue }
-                    if (a.pageApplied()) { db.markAppliedElsewhere(id, v.title, v.url, def.key); continue }
-                    val title = v.title.ifBlank { a.pageTitle() }.take(150)
-                    if (!Text.titleOk(title, if (v.title.isBlank()) emptyList() else include, exclude)) {
-                        db.record(id, title, "", v.url, v.url, "", "skipped", def.key, error = "не подходит по названию"); continue
+                    val job = a.siteJob(def, v)
+                    if (job == null) {
+                        RunLog.add(ctx, "${def.name}: не удалось подтвердить карточку «${v.title}». Проверьте вход на сайт.")
+                        Timing.end(ctx, false)
+                        continue
                     }
-                    val desc = a.call("window.__ag.bodyText()")
-                    if (Text.isCvHeavy(desc)) { db.record(id, title, "", v.url, "", "", "skipped", def.key, error = "computer vision"); continue }
-                    if (!fits(ctx, llm, db, id, title, "", v.url, desc, def.key)) continue
+                    val (title, company, desc) = job
+                    if (a.pageApplied()) { db.markAppliedElsewhere(id, title, v.url, def.key); continue }
+                    if (!Text.titleOk(title, if (!def.strict && v.title.isBlank()) emptyList() else include, exclude)) {
+                        db.record(id, title, company, v.url, v.url, "", "skipped", def.key, error = "не подходит по названию"); continue
+                    }
+                    if (Text.isCvHeavy(desc)) { db.record(id, title, company, v.url, "", "", "skipped", def.key, error = "computer vision"); continue }
+                    if (!fits(ctx, llm, db, id, title, company, v.url, desc, def.key)) continue
                     val lang = Text.detectLanguage("$title $desc").also { resumeLang = it }
                     status.value = "${def.name}: пишу письмо — «$title»"
-                    val letter = try { letterFor(ctx, llm, title, "", desc, lang) } catch (e: StopSessionException) { throw e } catch (e: Exception) {
+                    val letter = try { letterFor(ctx, llm, title, company, desc, lang) }
+                    catch (e: StopSessionException) { throw e }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (e: Exception) {
                         RunLog.add(ctx, "  ! письмо не сгенерировано: ${e.message}"); continue
                     }
-                    val outcome = a.runGoal(AgentGoal(title, "", letter, lang), needConfirm(ctx, def.key))
-                    val st = statusOf(outcome)
-                    db.record(id, title, "", v.url, v.url, lang, st, def.key, letter)
+                    if (def.strict && !def.accepts(a.currentUrl(), v.id)) continue
+                    val outcome = a.runGoal(AgentGoal(title, company, letter, lang, def.english), needConfirm(ctx, def.key))
+                    val uncertain = def.strict && statusOf(outcome) == "applied" && !a.pageApplied()
+                    val st = if (uncertain) "manual" else statusOf(outcome)
+                    db.record(id, title, company, v.url, v.url, lang, st, def.key, letter,
+                        if (uncertain) "Нет подтверждения отправки. Проверьте отклик на сайте." else "")
                     val ms = Timing.end(ctx, st == "applied")
                     RunLog.add(ctx, "• [${def.name}] [$lang] $title → ${Db.STATUS_RU[st]} (${Timing.dur(ms)})")
+                    if (uncertain) {
+                        val message = "${def.name}: отправка «$title» не подтверждена. Проверьте её на сайте."
+                        RunLog.add(ctx, message)
+                        status.value = message
+                        return@use message
+                    }
                     if (st == "applied") { done++; pause(ctx) }
                 }
             }
@@ -340,7 +360,7 @@ object AgentEngine {
         val summary = "Агент ${def.name} закончил: откликов $done."
         RunLog.add(ctx, summary)
         status.value = "$summary Подробности — в «Журнале»."
-        return summary
+        summary
     }
 
     private suspend fun runOdsOutreach(ctx: Context, browser: BrowserAgent): String {

@@ -1,7 +1,7 @@
 package ru.hhautoapply
 
 import android.content.Context
-import android.net.Uri
+import java.net.URLEncoder
 
 /**
  * Описание сайта для общего агента: как открыть поиск, как выглядят ссылки на вакансии, где войти.
@@ -24,10 +24,14 @@ data class SiteDef(
     /** Поиск по запросу не работает — берём всю ленту и фильтруем сами (сайты компаний). */
     val noQuery: Boolean = false,
     val note: String = "",
-)
+    /** На проверенных маршрутах пропускаем чужие ссылки и страницы без карточки вакансии. */
+    val strict: Boolean = false,
+) {
+    fun accepts(url: String, id: String) = link.find(url)?.groupValues?.getOrNull(1) == id
+}
 
 object Sites {
-    private fun e(s: String) = Uri.encode(s)
+    private fun e(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     private fun slug(s: String) = s.trim().lowercase().replace(Regex("[^a-z0-9а-яё]+"), "-").trim('-')
 
     private val RU = listOf("data scientist", "ml engineer", "machine learning", "ai engineer", "nlp", "аналитик данных")
@@ -36,9 +40,18 @@ object Sites {
 
     const val G_RU = "Россия — площадки"
     const val G_RU_CO = "Россия — сайты компаний"
-    const val G_US = "США"
+    const val G_AMERICAS = "Америка"
+    const val G_WORLD = "Прочие агенты"
     const val G_UAE = "ОАЭ"
     const val G_EU = "Европа и релокация"
+
+    private fun indeed(country: String, name: String) = SiteDef(
+        "indeed_$country", "Indeed · $name", G_AMERICAS, "https://secure.indeed.com/account/login",
+        { q, p -> "https://$country.indeed.com/jobs?q=${e(q)}" + if (p == 0) "" else "&start=${p * 10}" }, true,
+        Regex("""^https://$country\.indeed\.com/(?:viewjob|rc/clk|pagead/clk)[^#]*?[?&]jk=([0-9a-f]{16})(?:[&#]|$)"""),
+        true, true, note = if (country == "ca") "" else "Для отклика используется английское резюме. Проверьте язык вакансии.",
+        strict = true,
+    )
 
     val all: List<SiteDef> = listOf(
         // ---------- Россия — площадки ----------
@@ -51,7 +64,7 @@ object Sites {
         SiteDef("rabota_ru", "Работа.ру", G_RU, "https://www.rabota.ru/auth/",
             { q, p -> "https://www.rabota.ru/vacancy/?query=${e(q)}" + if (p > 0) "&page=${p + 1}" else "" }, true,
             Regex("rabota\\.ru/vacancy/(\\d{5,})"), false, false),
-        SiteDef("getmatch_site", "GetMatch", G_RU, "https://getmatch.ru/login",
+        SiteDef("getmatch_site", "GetMatch", G_RU, "https://getmatch.ru/vacancies",
             { q, p -> "https://getmatch.ru/vacancies?q=${e(q)}" + if (p > 0) "&p=${p + 1}" else "" }, true,
             Regex("getmatch\\.ru/vacancies/(\\d+)"), false, true),
 
@@ -82,25 +95,36 @@ object Sites {
             { q, _ -> "https://careers.kaspersky.ru/vacancies?search=${e(q)}" }, false,
             Regex("careers\\.kaspersky\\.ru/vacancy/([0-9a-f]{4,})"), false, true, noQuery = true),
 
-        // ---------- США ----------
-        SiteDef("dice", "Dice", G_US, "https://www.dice.com/dashboard/login",
+        // ---------- Америка ----------
+        SiteDef("yc", "Y Combinator Jobs", G_AMERICAS, "https://account.ycombinator.com/?continue=https://www.ycombinator.com/jobs",
+            { _, _ -> "https://www.ycombinator.com/jobs/role/software-engineer" }, false,
+            Regex("""^https://(?:www\.)?ycombinator\.com/companies/[a-z0-9-]+/jobs/([a-z0-9]+)-""", RegexOption.IGNORE_CASE),
+            true, true, noQuery = true, note = "Инженерные вакансии стартапов YC. Есть позиции за пределами США.", strict = true),
+        indeed("ca", "Канада"),
+        indeed("mx", "Мексика"),
+        indeed("br", "Бразилия"),
+        SiteDef("dice", "Dice", G_AMERICAS, "https://www.dice.com/dashboard/login",
             { q, p -> "https://www.dice.com/jobs?q=${e(q)}" + if (p > 0) "&page=${p + 1}" else "" }, true,
             Regex("dice\\.com/job-detail/([0-9a-f-]{36})"), true, true),
-        SiteDef("builtin", "Built In", G_US, "https://builtin.com/auth/login",
+        SiteDef("builtin", "Built In", G_AMERICAS, "https://builtin.com/auth/login",
             { q, p -> "https://builtin.com/jobs?search=${e(q)}" + if (p > 0) "&page=${p + 1}" else "" }, true,
             Regex("builtin\\.com/job/[^/?#]+/(\\d{5,})"), true, true),
-        SiteDef("wellfound", "Wellfound (стартапы)", G_US, "https://wellfound.com/login",
+        SiteDef("wellfound", "Wellfound (стартапы)", G_AMERICAS, "https://wellfound.com/login",
             { q, p -> "https://wellfound.com/role/${slug(q)}" + if (p > 0) "?page=${p + 1}" else "" }, true,
             Regex("wellfound\\.com/jobs/(\\d{5,})-"), true, true),
-        SiteDef("indeed", "Indeed (США)", G_US, "https://secure.indeed.com/account/login",
+        SiteDef("indeed", "Indeed (США)", G_AMERICAS, "https://secure.indeed.com/account/login",
             { q, p -> "https://www.indeed.com/jobs?q=${e(q)}" + if (p > 0) "&start=${p * 10}" else "" }, true,
             Regex("indeed\\.com/(?:viewjob|rc/clk|pagead/clk)[^\"]*?[?&]jk=([0-9a-f]{16})"), true, false,
             note = "Indeed защищён Cloudflare — иногда будет капча."),
-        SiteDef("glassdoor", "Glassdoor", G_US, "https://www.glassdoor.com/profile/login_input.htm",
+        SiteDef("glassdoor", "Glassdoor", G_AMERICAS, "https://www.glassdoor.com/profile/login_input.htm",
             { q, _ -> "https://www.glassdoor.com/Job/jobs.htm?sc.keyword=${e(q)}" }, false,
             Regex("glassdoor\\.[a-z.]+/(?:job-listing|partner/jobListing)[^\"]*?jl=(\\d{6,})"), true, false),
 
         // ---------- ОАЭ ----------
+        SiteDef("foundit_ae", "foundit Gulf", G_UAE, "https://www.founditgulf.com/rio/login/seeker",
+            { q, p -> "https://www.founditgulf.com/search/${slug(q)}-jobs-in-uae" + if (p > 0) "-${p + 1}" else "" }, true,
+            Regex("""^https://(?:www\.)?founditgulf\.com/job/[^/?#]+-(\d{5,})(?:[/?#]|$)"""),
+            true, true, note = "Поиск по всем эмиратам. Вводите должности по-английски.", strict = true),
         SiteDef("bayt", "Bayt", G_UAE, "https://www.bayt.com/en/login/",
             { q, p -> "https://www.bayt.com/en/uae/jobs/${slug(q)}-jobs/" + if (p > 0) "?page=${p + 1}" else "" }, true,
             Regex("bayt\\.com/en/[a-z-]+/jobs/[a-z0-9-]+-(\\d{6,})/"), true, true),
@@ -115,6 +139,14 @@ object Sites {
             Regex("indeed\\.com/(?:viewjob|rc/clk|pagead/clk)[^\"]*?[?&]jk=([0-9a-f]{16})"), true, false),
 
         // ---------- Европа и релокация ----------
+        SiteDef("eurotechjobs", "EuroTechJobs", G_EU, "https://www.eurotechjobs.com/login",
+            { q, _ -> "https://www.eurotechjobs.com/job_search/keyword/${e(q)}" }, false,
+            Regex("""^https://(?:www\.)?eurotechjobs\.com/job_display/(\d+)/"""),
+            true, true, note = "IT-вакансии в Европе, включая удалённые позиции.", strict = true),
+        SiteDef("nofluff", "No Fluff Jobs", G_EU, "https://nofluffjobs.com/login",
+            { q, p -> "https://nofluffjobs.com/?criteria=keyword%3D${e(q)}" + if (p > 0) "&page=${p+1}" else "" }, true,
+            Regex("""^https://(?:www\.)?nofluffjobs\.com/(?:[a-z]{2}/)?job/([^/?#]+)"""),
+            true, true, note = "Польша и Центральная Европа. В карточках часто указана вилка зарплаты.", strict = true),
         SiteDef("stepstone", "StepStone (Германия)", G_EU, "https://www.stepstone.de/candidate/login",
             { q, p -> "https://www.stepstone.de/jobs/${slug(q)}" + if (p > 0) "?page=${p + 1}" else "" }, true,
             Regex("stepstone\\.de/stellenangebote--[^\"?#]*--(\\d{6,})-inline\\.html"), true, false),
@@ -122,6 +154,16 @@ object Sites {
             { _, p -> "https://relocate.me/international-jobs" + if (p > 0) "?page=${p + 1}" else "" }, true,
             Regex("relocate\\.me/[a-z-]+/[a-z-]+/[a-z0-9-]+/[a-z0-9-]+-(\\d{3,})(?:[?#]|$)"), true, true, noQuery = true),
     )
+
+    private val indeedKeys = all.map { it.key }.filter { it == "indeed" || it.startsWith("indeed_") }
+
+    fun relatedKeys(key: String) = when (key) {
+        in indeedKeys -> indeedKeys
+        "getmatch", "getmatch_site" -> listOf("getmatch", "getmatch_site")
+        else -> listOf(key)
+    }
+
+    val featured get() = all.first { it.key == "foundit_ae" }
 
     fun byKey(key: String) = all.firstOrNull { it.key == key }
 

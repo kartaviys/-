@@ -180,7 +180,7 @@ class Runner(private val ctx: Context, private val dryRun: Boolean, private val 
             val fresh = posts.distinctBy { it.id }.filter { p ->
                 p.id.isNotBlank() && !p.junior &&
                     Text.titleOk(p.filterText, include, emptyList()) && Text.titleOk(p.title, emptyList(), exclude) &&
-                    !db.seen("${src.key}:${p.id}") && !(dryRun && db.status("${src.key}:${p.id}") == "dry_run")
+                    !db.seenOnSite(src.key, p.id) && !(dryRun && db.status("${src.key}:${p.id}") == "dry_run")
             }
             log("${src.name}: найдено ${posts.size}, подходит ${fresh.size}")
             for (p in fresh) {

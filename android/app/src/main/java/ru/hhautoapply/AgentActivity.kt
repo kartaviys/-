@@ -97,7 +97,7 @@ class AgentActivity : ComponentActivity() {
             this.queriesBox = queriesBox
             val s0 = site
             if (s0 != null && s0.noQuery) {
-                queriesBox.addView(label("Сайт компании: поиск по запросу там не работает — агент берёт всю ленту вакансий и сам отбирает подходящие (фильтр названий + проверка нейросетью).", 12f))
+                queriesBox.addView(label("Агент читает ленту вакансий и отбирает подходящие по фильтрам названий и оценке нейросети.", 12f))
             } else if (isTg) {
                 queriesBox.addView(label("Сообщение HR. Подставится: {title} — вакансия, {url} — ссылка, {company}, {name} — ваше имя. " +
                     "Каждому HR — одно сообщение. Сначала Telegram, затем письма контактам без доступного Telegram. " +

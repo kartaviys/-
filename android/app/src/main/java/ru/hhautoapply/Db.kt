@@ -113,6 +113,9 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "applications.db", null, 4) {
         }
     }
 
+    fun seenOnSite(key: String, id: String): Boolean =
+        Sites.relatedKeys(key).any { seen("$it:$id") }
+
     /** Отметить вакансию как уже откликнутую ранее (вне приложения), не трогая записи с письмом. */
     fun markAppliedElsewhere(vacancyId: String, title: String, url: String, channel: String) {
         if (status(vacancyId) == "applied") return

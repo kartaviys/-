@@ -248,6 +248,42 @@ window.__ag = (function () {
 
     // ---------- Общий агент сайтов ----------
     // Ссылки на вакансии по шаблону (регулярное выражение по полному адресу)
+    // Read just the vacancy. Page navigation, related jobs and profile widgets are not job descriptions.
+    siteJob(site, pattern, expected) {
+      const re = new RegExp(pattern, 'i');
+      const matches = href => (String(href).match(re) || [])[1] === expected;
+      if (!matches(location.href)) return '{}';
+      const text = selector => clean(document.querySelector(selector)?.innerText || '');
+      const info = (title, company, description) => JSON.stringify({
+        title: clean(title).slice(0, 150), company: clean(company).slice(0, 180),
+        description: clean(description).slice(0, 9000)
+      });
+      if (site === 'eurotechjobs') {
+        const block = document.querySelector('.jobDisplay');
+        if (!block) return '{}';
+        const headings = block.querySelectorAll('h2');
+        return info(text('h1') || headings[0]?.innerText, headings[1]?.innerText, block.innerText);
+      }
+      const jobs = [];
+      for (const el of document.querySelectorAll('script[type="application/ld+json"]')) {
+        let obj;
+        try { obj = JSON.parse(el.textContent); } catch (_) { continue; }
+        for (const item of (Array.isArray(obj) ? obj : Array.isArray(obj?.['@graph']) ? obj['@graph'] : [obj])) {
+          if (item?.['@type'] === 'JobPosting' && (!item.url || matches(item.url))) jobs.push(item);
+        }
+      }
+      if (jobs.length > 1) return '{}';
+      if (jobs.length === 1) {
+        const j = jobs[0];
+        const template = document.createElement('template');
+        template.innerHTML = String(j.description || '').replace(/<\/?(?:p|div|br|li|h[1-6])\b[^>]*>/gi, ' ');
+        return info(j.title, j.hiringOrganization?.name, template.content.textContent);
+      }
+      if (site === 'foundit_ae') return info(text('#jdPageTitle'), text('#jgPageCompany'), text('#descriptionContent'));
+      if (site.startsWith('indeed_')) return info(text('h1'), text('[data-testid="inlineHeader-companyName"]'),
+        text('#jobDescriptionText, .simple-job-description-html'));
+      return '{}';
+    },
     siteLinks(pattern) {
       const re = new RegExp(pattern, 'i');
       const out = [], seen = new Set();
@@ -255,18 +291,20 @@ window.__ag = (function () {
         const href = a.href || '';
         const m = href.match(re);
         if (!m) continue;
-        const key = m[0];
+        const key = m[1] || m[0];
+        const title = clean(a.querySelector('.posting-title__position')?.innerText ||
+          a.innerText || a.getAttribute('aria-label') || a.title).slice(0, 150);
         if (seen.has(key)) {
           // у той же вакансии может быть ссылка с текстом — дополним пустое название
           const ex = out.find(o => o.key === key);
-          if (ex && !ex.title) ex.title = clean(a.innerText || a.getAttribute('aria-label')).slice(0, 150);
+          if (ex && !ex.title) ex.title = title;
           continue;
         }
         seen.add(key);
         const card = a.closest('li, article, [class*="card" i], [class*="vacanc" i], [class*="job" i]');
-        const ct = card ? clean(card.innerText).slice(0, 1500) : '';
-        out.push({ key, id: m[1] || '', url: href.split('#')[0], title: clean(a.innerText || a.getAttribute('aria-label') || a.title).slice(0, 150),
-          applied: /Вы откликнулись|Отклик отправлен|Applied\b|Application sent|Already applied/.test(ct) });
+        const ct = card ? card.innerText.slice(0, 1500) : '';
+        out.push({ key, id: m[1] || '', url: href.split('#')[0], title,
+          applied: /Вы откликнулись|Отклик отправлен|^\s*Applied\s*$|Application sent|Already applied|You applied\b/im.test(ct) });
       }
       for (const o of out) if (!o.title) { o.title = ''; }
       return JSON.stringify(out);
@@ -286,7 +324,7 @@ window.__ag = (function () {
     },
     pageApplied() {
       const t = clean(document.body ? document.body.innerText : '').slice(0, 8000);
-      return /Вы откликнулись|Вы уже откликнулись|Отклик отправлен|You applied|Applied on|Application submitted|already applied/i.test(t) ? 'true' : 'false';
+      return /Вы откликнулись|Вы уже откликнулись|Отклик отправлен|You applied|Applied on|Application (?:has been |was )?(?:successfully )?(?:submitted|sent)|Thank you for applying|already applied|Ya te postulaste|Candidatura enviada/i.test(t) ? 'true' : 'false';
     },
 
     // ---------- Хабр Карьера ----------

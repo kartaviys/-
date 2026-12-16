@@ -98,18 +98,19 @@ class MainActivity : ComponentActivity() {
         ))
         box.addView(button("✉️ Рассылка HR") { openAgent("ods_tg") })
 
-        // ---------- 5. LinkedIn ----------
-        box.addView(header("5. LinkedIn"))
+        val featured = Sites.featured
+        box.addView(header("5. ${featured.name} · ОАЭ"))
         box.addView(row(
-            button("Войти в LinkedIn") { openLogin("https://www.linkedin.com/login", "LinkedIn") },
-            button("🤖 Агент LinkedIn") { openAgent("linkedin") },
+            button("Войти в foundit") { openLogin(requireNotNull(featured.loginUrl), featured.name) },
+            button("Агент foundit") { openAgent(featured.key) },
         ))
 
-        // ---------- 6. Все остальные агенты ----------
-        box.addView(header("6. Ещё ${Sites.all.size} агентов"))
-        box.addView(label("SuperJob, GeekJob, Работа.ру, GetMatch · Яндекс, Сбер, Т-Банк, Ozon, VK, Авито, МТС, Касперский · " +
-            "США: Dice, Built In, Wellfound, Indeed, Glassdoor · ОАЭ: Bayt, Naukrigulf, GulfTalent, Indeed · Европа: StepStone, Relocate.me", 12f))
-        box.addView(button("🌍 Все агенты") { startActivity(Intent(this, AgentsActivity::class.java)) })
+        box.addView(header("6. Все агенты по регионам"))
+        box.addView(row(
+            button("Россия") { startActivity(AgentsActivity.intent(this, AgentDirectory.RUSSIA)) },
+            button("Зарубежье") { startActivity(AgentsActivity.intent(this, AgentDirectory.ABROAD)) },
+        ))
+        box.addView(label("ОАЭ, Европа, Америка и прочие агенты, включая LinkedIn.", 13f))
 
         box.addView(row(
             button("Журнал") { startActivity(Intent(this, JournalActivity::class.java)) },
