@@ -41,6 +41,7 @@ class AgentActivity : ComponentActivity() {
     private lateinit var webBox: FrameLayout
     private var queriesBox: LinearLayout? = null
     private var toggleQueries: Button? = null
+    private var sendOds: android.widget.CheckBox? = null
     private lateinit var mailTools: LinearLayout
     private val toggleLabel get() = if (isTg) "✏️ Сообщение и лимит" else "✏️ Что искать и лимит"
     private var confirmDialog: AlertDialog? = null
@@ -104,8 +105,12 @@ class AgentActivity : ComponentActivity() {
                 queriesBox.addView(label("Агент читает ленту вакансий и отбирает подходящие по фильтрам названий и оценке нейросети.", 12f))
             } else if (isTg) {
                 queriesBox.addView(label("Сообщение HR. Подставится: {title} — вакансия, {url} — ссылка, {company}, {name} — ваше имя. " +
-                    "Агент сам откроет вакансии на ods.ai и нажмёт «Показать контакт». " +
-                    "Один отклик на HR с вашими PDF. Сначала Telegram, при отсутствии или запрете сообщений — Яндекс Почта.", 12f))
+                    "Один черновик на HR. В Telegram сохраняется текст, PDF прикрепите при отправке. В Яндекс Почте агент попробует приложить PDF.", 12f))
+                sendOds = android.widget.CheckBox(this).apply {
+                    text = "Отправлять сразу вместо сохранения черновиков"
+                    setOnCheckedChangeListener { _, _ -> refreshStartButton() }
+                }
+                queriesBox.addView(sendOds)
                 queriesBox.addView(queriesField)
             } else {
                 queriesBox.addView(label("Что искать на $agentName — по одной вакансии на строку (ищется по названию):", 12f))
@@ -115,7 +120,7 @@ class AgentActivity : ComponentActivity() {
             if (s0 != null && s0.note.isNotBlank()) queriesBox.addView(label("ℹ️ ${s0.note}", 11f))
             queriesBox.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                addView(label(if (isTg) "Сообщений за рассылку:" else "Лимит откликов за сессию:", 13f))
+                addView(label(if (isTg) "Получателей за запуск:" else "Лимит откликов за сессию:", 13f))
                 addView(limitField, LinearLayout.LayoutParams(dp(90), LinearLayout.LayoutParams.WRAP_CONTENT))
             })
             val toggleQueries = button("$toggleLabel (скрыть)") {}
@@ -193,6 +198,7 @@ class AgentActivity : ComponentActivity() {
         startBtn.text = when {
             running && mine -> "Стоп"
             running -> "Остановить ${agentTitle(other)} и запустить $agentName"
+            isTg -> if (sendOds?.isChecked == true) "Начать отправку" else "Создать черновики"
             else -> "Старт"
         }
     }
@@ -233,7 +239,12 @@ class AgentActivity : ComponentActivity() {
     private fun start() {
         saveFields()
         if (!single) RunLog.clear(this)
-        RunWorker.startAgent(this, single, intent.getStringExtra(EXTRA_SOURCE).orEmpty(), if (single) "hh" else target)
+        val source = if (isTg) {
+            val send = sendOds?.isChecked == true
+            sendOds?.isChecked = false
+            if (send) "ods_send" else ""
+        } else intent.getStringExtra(EXTRA_SOURCE).orEmpty()
+        RunWorker.startAgent(this, single, source, if (single) "hh" else target)
         info.text = "Запускаю агента $agentName…"
     }
 
@@ -264,7 +275,7 @@ class AgentActivity : ComponentActivity() {
             }
             is AgentEngine.Prompt.Mail -> {
                 collapseQueries()
-                promptView.text = "${p.reason}. Проверьте и отправьте письмо вручную на ${p.address}. Кнопки ниже копируют поля."
+                promptView.text = "${p.reason}. Сохраните черновик для ${p.address}. Кнопки ниже копируют поля."
                 mailTools.visibility = View.VISIBLE
                 fun copy(label: String, value: String) = button(label) {
                     getSystemService(android.content.ClipboardManager::class.java)
@@ -272,7 +283,7 @@ class AgentActivity : ComponentActivity() {
                     Toast.makeText(this, "Скопировано", Toast.LENGTH_SHORT).show()
                 }
                 mailTools.addView(row(copy("Адрес", p.address), copy("Тема", p.subject), copy("Текст", p.body)))
-                doneBtn.text = "Отправил"
+                doneBtn.text = "Проверить"
                 skipBtn.text = "Не уверен"
                 doneBtn.isEnabled = true
                 skipBtn.isEnabled = true
@@ -280,7 +291,7 @@ class AgentActivity : ComponentActivity() {
             is AgentEngine.Prompt.Confirm -> {
                 promptView.text = "❓ ${p.question}"
                 confirmDialog = AlertDialog.Builder(this).setTitle("Подтверждение").setMessage(p.question)
-                    .setPositiveButton("Отправить") { _, _ -> AgentEngine.answer(true) }
+                    .setPositiveButton(p.positive) { _, _ -> AgentEngine.answer(true) }
                     .setNegativeButton("Пропустить") { _, _ -> AgentEngine.answer(false) }
                     .setCancelable(false)
                     .show()

@@ -13,6 +13,24 @@ function yandexMail(action, mail) {
   const success = () => shown(document, '[role="alert"],[role="status"],[class*="notification" i],[class*="toast" i],[class*="MessageSent"],[data-testid*="notification"]')
     .some(el => /^(письмо (успешно )?отправлено|сообщение отправлено|message sent|email sent|your message has been sent)([.! ]|$)/i.test(value(el)));
   const subjects = shown(document, 'input[name="subject"],input[placeholder="Тема"],input[placeholder="Subject"],input[data-testid*="subject" i]');
+  if (action === 'openDraft') {
+    if (!/^#drafts(?:$|[/?])/i.test(location.hash) && !/^\/drafts(?:$|\/)/i.test(location.pathname)) return 'wrong-folder';
+    if (subjects.length) return 'occupied';
+    const selector = '.mail-MessageSnippet,.mail-MessageSnippet-Wrapper,[data-testid="message-snippet"],[data-testid="message-row"],[class*="MessageListItem"],a[href*="#drafts/"],a[href*="#compose/"]';
+    const rows = shown(document, selector).filter(row => !row.parentElement.closest(selector));
+    const candidates = rows.filter(row => {
+      const text = clean([row.innerText, row.title, ...all(row, '[title],[aria-label]').flatMap(el =>
+        [el.title, el.getAttribute('aria-label')])].join(' '));
+      return text.includes(clean(mail.subject));
+    });
+    const matching = candidates.filter(row => clean(row.outerHTML).toLowerCase().includes(mail.to.toLowerCase()));
+    const row = only(matching) || only(candidates);
+    if (!row) return candidates.length > 1 ? 'ambiguous' : 'wait';
+    const link = row.matches('a') ? row : row.querySelector('a[href*="#drafts/"],a[href*="#compose/"]');
+    if (link && link.origin !== location.origin) return 'wrong-folder';
+    (link || row).click();
+    return 'opened';
+  }
   if (action === 'inbox') {
     if (subjects.length) return 'draft';
     const write = button(document, /^(написать( письмо)?|создать письмо|compose|new message)$/i) ||
@@ -64,7 +82,8 @@ function yandexMail(action, mail) {
   if (action === 'fill') {
     if (value(subject) || value(to) || recipients().size || value(body) || /\.pdf\b/i.test(files())) return 'draft';
     set(to, mail.to);
-    to.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', code:'Enter', keyCode:13, which:13, bubbles:true}));
+    // Потеря фокуса фиксирует адрес в Яндекс Почте. Enter может отправить форму.
+    if (mail.sendNow) to.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', code:'Enter', keyCode:13, which:13, bubbles:true}));
     to.blur();
     set(subject, mail.subject);
     set(body, mail.text);
@@ -75,6 +94,19 @@ function yandexMail(action, mail) {
   if (addresses.size > 1 || (addresses.size && !addresses.has(mail.to))) return 'wrong-address';
   if (!addresses.has(mail.to) || value(subject) !== clean(mail.subject) || value(body) !== clean(mail.text)) return 'wait';
   if (action === 'check') return 'ready';
+  if (action === 'verifyDraft') {
+    if (!mail.text.trim() || !mail.subject.trim()) return 'wait';
+    return mail.files.every(name => clean(files()).includes(clean(name))) ? 'verified' : 'verified-text';
+  }
+  if (action === 'saveDraft') {
+    if (shown(form, '[role="progressbar"],[aria-busy="true"],[class*="uploading" i]').length) return 'wait';
+    const save = button(form, /^(сохранить (в черновиках|в черновики|черновик|и закрыть)|save (as draft|draft|and close))$/i);
+    if (save && (!save.form || save.type !== 'submit')) {
+      save.click();
+      return 'saving';
+    }
+    return 'autosave';
+  }
   if (action === 'attach') {
     const input = all(form, 'input[type="file"]').find(el => !el.disabled && (mail.files.length <= 1 || el.multiple) &&
       (!el.accept || /pdf|\*\/\*/i.test(el.accept)));
@@ -88,7 +120,7 @@ function yandexMail(action, mail) {
   const send = button(form, /^(отправить( письмо)?|send( message)?)$/i);
   if (!send || success()) return 'wait';
   if (action === 'ready') return 'ready';
-  if (action !== 'send') return 'invalid';
+  if (action !== 'send' || mail.sendNow !== true) return 'invalid';
   window.__odsMailSent = false;
   const observer = new MutationObserver(() => {
     if (success()) {

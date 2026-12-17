@@ -32,12 +32,12 @@ object Prefs {
         Section("ODS → Telegram и Яндекс Почта", listOf(
             Field("ods_tg_template", "Текст сообщения HR ({title} — вакансия, {url} — ссылка, {company}, {name} — ваше имя)", FieldType.MULTILINE,
                 "Добрый день! Пишу по поводу вакансии «{title}»: {url}\nПрошу рассмотреть мою кандидатуру. Резюме на русском и английском — во вложении.\n\n{name}"),
-            Field("limit_ods_tg", "Сообщений за одну рассылку", FieldType.NUMBER, "15"),
+            Field("limit_ods_tg", "Получателей за запуск, включая черновики", FieldType.NUMBER, "15"),
             Field("ods_tg_daily_limit", "Сообщений в сутки (Telegram банит за массовые сообщения незнакомым)", FieldType.NUMBER, "25"),
             Field("ods_mail_daily_limit", "Писем через Яндекс Почту в сутки", FieldType.NUMBER, "15"),
             Field("ods_tg_delay_min", "Пауза между сообщениями: от, сек", FieldType.NUMBER, "45"),
             Field("ods_tg_delay_max", "Пауза между сообщениями: до, сек", FieldType.NUMBER, "120"),
-            Field("ods_tg_confirm", "Спрашивать подтверждение перед каждым сообщением", FieldType.BOOL, "false"),
+            Field("ods_tg_confirm", "Подтверждать подготовку каждого отклика", FieldType.BOOL, "false"),
         )),
         Section("LinkedIn-агент", listOf(
             Field("linkedin_queries", "Запросы для LinkedIn — по одному на строку", FieldType.MULTILINE, default = listOf(

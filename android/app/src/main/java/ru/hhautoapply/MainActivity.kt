@@ -211,8 +211,9 @@ class MainActivity : ComponentActivity() {
             if (apps.isEmpty()) { toast("Сохранённых вакансий пока нет — нажмите «Найти контакты без отправки»"); return@launch }
             val names = apps.map {
                 val mark = when {
+                    it.note.startsWith("контакты: черновик HR") -> "📝 "
                     it.note.startsWith("контакты: написали HR") || it.note == "контакты: этому HR уже писали" -> "✉️ "
-                    it.note == "контакты: отправка HR не подтверждена" -> "⚠️ "
+                    OdsOutreach.needsCheck(it) -> "⚠️ "
                     it.letter.startsWith("📇") -> "📇 "
                     else -> ""
                 }

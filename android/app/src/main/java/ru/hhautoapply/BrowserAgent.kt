@@ -606,7 +606,7 @@ class BrowserAgent(
     }
 
     // ---------- Telegram Web: сообщение HR ----------
-    enum class TgResult { SENT, ALREADY, NO_LOGIN, BLOCKED, FAILED, UNCONFIRMED }
+    enum class TgResult { SENT, DRAFT, ALREADY, NO_LOGIN, BLOCKED, FAILED, OCCUPIED, UNCONFIRMED }
 
     /** Вход в Telegram Web (web.telegram.org/k). Нет входа — просим человека войти в окне агента. */
     suspend fun tgEnsureLogin(): Boolean {
@@ -618,11 +618,11 @@ class BrowserAgent(
     }
 
     /**
-     * Открыть чат с @handle и отправить text; withFiles — приложить резюме (скрепка → «Документ»).
+     * Открыть чат, проверить черновик или подготовить текст. Отправка доступна только при sendNow.
      * Резервируем получателя перед отправкой, когда известен постоянный идентификатор Telegram.
      */
-    suspend fun tgSend(
-        handle: String, text: String, withFiles: Boolean, marker: String,
+    suspend fun tgPrepare(
+        handle: String, text: String, withFiles: Boolean, marker: String, sendNow: Boolean, verifyOnly: Boolean,
         reserve: (peer: String, alreadyMessaged: Boolean) -> Boolean,
     ): TgResult {
         status("Telegram: открываю чат @$handle")
@@ -645,13 +645,57 @@ class BrowserAgent(
         delay(1500) // история чата догружается
         if (call("window.__ag.tgPeerFor(${q(handle)})") != peer) return TgResult.FAILED
         val already = call("window.__ag.tgWasMessaged()") == "true"
-        if (!reserve(peer, already) || already) return TgResult.ALREADY
+        val args = "${q(text)}, ${q(peer)}"
+        suspend fun draft() = call("window.__ag.tgDraft($args, false)")
+        suspend fun sent() = call("window.__ag.tgSent(${q(marker)}, ${q(peer)})") == "true"
+        if (verifyOnly) {
+            // Свежая загрузка чата. Повторная проверка никогда ничего не вводит.
+            repeat(6) {
+                if (sent()) return TgResult.SENT
+                if (draft() == "match") return TgResult.DRAFT
+                delay(700)
+            }
+            return TgResult.UNCONFIRMED
+        }
+        if (already) {
+            reserve(peer, true)
+            return TgResult.ALREADY
+        }
+        val existing = draft()
+        if (existing == "occupied") return TgResult.OCCUPIED
+        if (existing !in setOf("match", "empty")) return TgResult.FAILED
+        if (!reserve(peer, false)) return TgResult.ALREADY
+        if (existing == "match") return TgResult.DRAFT
+
+        suspend fun reopen(): TgResult {
+            status("Telegram: проверяю сохранение у @$handle")
+            load("about:blank")
+            if (currentUrl() != "about:blank") return TgResult.UNCONFIRMED
+            load("https://web.telegram.org/k/#@$handle")
+            repeat(16) {
+                if (call("window.__ag.tgPeerFor(${q(handle)})") == peer) {
+                    if (sent()) return TgResult.SENT
+                    if (draft() == "match") return TgResult.DRAFT
+                }
+                delay(800)
+            }
+            return TgResult.UNCONFIRMED
+        }
+        if (!sendNow) {
+            status("Telegram: готовлю черновик для @$handle")
+            when (call("window.__ag.tgDraft($args, true)")) {
+                "occupied" -> return TgResult.OCCUPIED
+                "missing" -> return TgResult.FAILED
+            }
+            delay(5000) // дать Telegram Web сохранить текст до выхода из чата
+            return reopen()
+        }
         suspend fun confirmSent(): TgResult {
             repeat(15) {
                 delay(1500)
-                if (call("window.__ag.tgSent(${q(marker)}, ${q(peer)})") == "true") return TgResult.SENT
+                if (sent()) return TgResult.SENT
             }
-            return TgResult.UNCONFIRMED
+            return reopen()
         }
         if (withFiles) {
             status("Telegram: прикрепляю резюме для @$handle")

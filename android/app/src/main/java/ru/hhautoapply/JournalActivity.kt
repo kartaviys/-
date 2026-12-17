@@ -181,6 +181,7 @@ private fun applicationSource(channel: String): String =
 
 private fun Application.statusLabel(): String =
     if (status == "applied" && (channel == "earlier" || note in setOf("откликались ранее", "уже откликались"))) "Откликались ранее"
+    else if (channel == "ods" && status == "saved") OdsOutreach.journalStatus(this) ?: "Сохранено"
     else Db.STATUS_RU[status] ?: status
 
 fun Context.showApplicationDetails(entry: Application) {

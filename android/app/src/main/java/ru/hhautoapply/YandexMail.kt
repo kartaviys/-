@@ -8,7 +8,7 @@ import org.json.JSONObject
 /** Обычная веб-сессия Яндекса в том же WebView, что у остальных агентов. */
 class YandexMail(private val ctx: Context, private val browser: BrowserAgent, private val status: (String) -> Unit) {
     companion object { const val HOME = "https://mail.yandex.ru/" }
-    enum class Result { SENT, ALREADY, UNAVAILABLE, UNCONFIRMED }
+    enum class Result { SENT, DRAFT, DRAFT_TEXT, ALREADY, UNAVAILABLE, UNCONFIRMED }
 
     var issue = ""
         private set
@@ -19,8 +19,12 @@ class YandexMail(private val ctx: Context, private val browser: BrowserAgent, pr
         return Result.UNAVAILABLE
     }
 
-    suspend fun send(address: String, subject: String, text: String, files: List<String>, reserve: () -> Boolean): Result {
-        val data = JSONObject().put("to", address).put("subject", subject).put("text", text).put("files", JSONArray(files))
+    suspend fun prepare(
+        address: String, subject: String, text: String, files: List<String>,
+        sendNow: Boolean, verifyOnly: Boolean, reserve: () -> Boolean,
+    ): Result {
+        val data = JSONObject().put("to", address).put("subject", subject).put("text", text)
+            .put("files", JSONArray(files)).put("sendNow", sendNow && !verifyOnly)
         suspend fun step(action: String) = browser.call("($script)('$action', $data)")
         suspend fun waitFor(action: String, times: Int): String {
             repeat(times) {
@@ -31,14 +35,44 @@ class YandexMail(private val ctx: Context, private val browser: BrowserAgent, pr
             return "timeout"
         }
 
-        suspend fun manual(reason: String): Result {
-            val url = browser.currentUrl()
-            if (!url.startsWith(HOME) && !url.startsWith("https://mail.yandex.com/")) return unavailable(reason)
-            if (!reserve()) return Result.ALREADY
-            val request = AgentEngine.Prompt.Mail(address, subject, text, reason)
-            return if (AgentEngine.manualMail(ctx, request)) Result.SENT else Result.UNCONFIRMED
+        // Содержимое редактора до перезагрузки и нажатие «Готово» не доказывают сохранение.
+        suspend fun verifyDraft(): Result {
+            status("Яндекс Почта — проверяю письмо для $address в «Черновиках»")
+            browser.load("about:blank")
+            if (browser.currentUrl() != "about:blank") return Result.UNCONFIRMED
+            if (!browser.open(HOME + "#drafts")) return Result.UNCONFIRMED
+            if (waitFor("openDraft", 15) != "opened") {
+                if (verifyOnly || !browser.requestHelp("В папке «Черновики» откройте письмо для $address с темой «$subject» и нажмите «Готово». Я сверю адрес и текст.")) {
+                    return Result.UNCONFIRMED
+                }
+            }
+            return when (waitFor("verifyDraft", 18)) {
+                "verified" -> Result.DRAFT
+                "verified-text" -> Result.DRAFT_TEXT
+                else -> Result.UNCONFIRMED
+            }
         }
 
+        suspend fun saveDraft(): Result {
+            status("Яндекс Почта — сохраняю черновик для $address")
+            when (waitFor("saveDraft", 40)) {
+                "saving" -> delay(2500)
+                "autosave" -> delay(7000)
+                else -> return Result.UNCONFIRMED
+            }
+            return verifyDraft()
+        }
+
+        suspend fun manual(reason: String): Result {
+            val url = browser.currentUrl()
+            if (!url.startsWith(HOME) && !url.startsWith("https://mail.yandex.com/")) return Result.UNCONFIRMED
+            val request = AgentEngine.Prompt.Mail(address, subject, text, reason)
+            if (!AgentEngine.manualMail(ctx, request)) return Result.UNCONFIRMED
+            delay(3000)
+            return verifyDraft()
+        }
+
+        if (verifyOnly) return verifyDraft()
         if (!browser.open(HOME)) return unavailable("не удалось открыть почту")
         var state = waitFor("inbox", 15)
         if (state == "login" || state == "timeout") {
@@ -47,8 +81,14 @@ class YandexMail(private val ctx: Context, private val browser: BrowserAgent, pr
             }
             state = waitFor("inbox", 15)
         }
-        if (state == "draft") return unavailable("уже открыто письмо. Закройте черновик и запустите снова.")
+        if (state == "draft") {
+            if (step("check") != "ready") return unavailable("уже открыто другое письмо. Закройте его и запустите снова.")
+            if (!reserve()) return Result.ALREADY
+            return saveDraft()
+        }
         if (state != "opened") return unavailable("не найдена кнопка «Написать». Проверьте вход.")
+        // Яндекс начинает автосохранение сразу при вводе.
+        if (!reserve()) return Result.ALREADY
         status("Яндекс Почта — заполняю письмо для $address")
         when (waitFor("fill", 18)) {
             "filled" -> Unit
@@ -58,22 +98,21 @@ class YandexMail(private val ctx: Context, private val browser: BrowserAgent, pr
         delay(900)
         when (waitFor("check", 8)) {
             "ready" -> Unit
-            "wrong-address" -> return unavailable("лишний или неверный адрес в черновике")
+            "wrong-address" -> return Result.UNCONFIRMED
             else -> return manual("Не удалось проверить поля")
         }
         if (files.isNotEmpty()) {
             status("Яндекс Почта — прикрепляю PDF")
-            if (step("attach") != "uploading") return manual("Прикрепите PDF")
+            if (step("attach") != "uploading") return saveDraft()
             delay(1800)
         }
+        if (!sendNow) return saveDraft()
         when (waitFor("ready", 45)) {
             "ready" -> Unit
-            "wrong-address" -> return unavailable("лишний или неверный адрес в черновике")
-            else -> return manual("Проверьте черновик и загрузку PDF")
+            "wrong-address" -> return Result.UNCONFIRMED
+            else -> return saveDraft()
         }
-        // С этого момента даже отмена фоновой задачи оставляет запрет на повтор.
-        if (!reserve()) return Result.ALREADY
-        if (step("send") != "clicked") return Result.UNCONFIRMED
-        return if (waitFor("sent", 40) == "sent") Result.SENT else Result.UNCONFIRMED
+        if (step("send") == "clicked" && waitFor("sent", 40) == "sent") return Result.SENT
+        return verifyDraft()
     }
 }

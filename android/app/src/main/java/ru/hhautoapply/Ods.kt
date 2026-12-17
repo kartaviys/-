@@ -169,6 +169,8 @@ object Ods {
             else db.updateDetails(id, letter, primary, note)
             if (tgs.isNotEmpty() || emails.isNotEmpty()) fresh.add(item)
         }
-        Scan(fresh, "ODS: в ленте ${jobs.size}, отобрано ${todo.size}, с Telegram или почтой ${fresh.size}, не удалось прочитать $unavailable.")
+        // Неподтверждённые попытки по активным вакансиям доступны только для чтения.
+        val pending = jobs.keys.flatMap { saved[it].orEmpty() }.filter { it.status == "saved" && OdsOutreach.needsCheck(it) }
+        Scan(fresh + pending, "ODS: в ленте ${jobs.size}, отобрано ${todo.size}, с Telegram или почтой ${fresh.size}, не удалось прочитать $unavailable.")
     }
 }

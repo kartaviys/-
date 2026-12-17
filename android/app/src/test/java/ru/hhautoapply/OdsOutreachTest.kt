@@ -44,4 +44,24 @@ class OdsOutreachTest {
             assertNull(OdsOutreach.email(bad))
         }
     }
+    @Test fun draftIsCompletedButNeverReportedAsSent() {
+        val draft = vacancy("4", "Email: hr@example.org").copy(note = "контакты: черновик HR · Яндекс Почта · 2026-02-01")
+        assertTrue(OdsOutreach.isProtected(draft))
+        assertFalse(OdsOutreach.needsCheck(draft))
+        assertEquals("Выполнено · черновик проверен", OdsOutreach.journalStatus(draft))
+        val unknown = draft.copy(note = "контакты: нет подтверждения отправки или черновика")
+        assertTrue(OdsOutreach.needsCheck(unknown))
+        assertEquals("Нужно проверить", OdsOutreach.journalStatus(unknown))
+        assertTrue(OdsOutreach.isProtected(draft.copy(note = "контакты: черновик HR уже подготовлен")))
+    }
+
+    @Test fun combinedHistoryDoesNotTreatAnUnverifiedAttemptAsDone() {
+        val pending = Db.OdsRecord(Db.OdsState.PENDING, "a", "email")
+        val draft = Db.OdsRecord(Db.OdsState.DRAFT, "b", "telegram")
+        val sent = Db.OdsRecord(Db.OdsState.SENT, "c", "history")
+        assertNull(OdsOutreach.historyState(emptyList()))
+        assertEquals(Db.OdsState.PENDING, OdsOutreach.historyState(listOf(pending)))
+        assertEquals(Db.OdsState.DRAFT, OdsOutreach.historyState(listOf(pending, draft)))
+        assertEquals(Db.OdsState.SENT, OdsOutreach.historyState(listOf(draft, sent)))
+    }
 }

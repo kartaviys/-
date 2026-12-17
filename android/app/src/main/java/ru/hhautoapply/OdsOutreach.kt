@@ -1,6 +1,7 @@
 package ru.hhautoapply
 
 import android.content.Context
+import ru.hhautoapply.Db.OdsState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import java.util.UUID
@@ -14,7 +15,33 @@ object OdsOutreach {
     private val telegramPattern = Regex("^(?:https?://(?:www\\.)?(?:t\\.me|telegram\\.me)/|@)?([a-z0-9_]{5,32})/?(?:[?#][^\\s]*)?$", RegexOption.IGNORE_CASE)
     private val emailPattern = Regex("[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\\.[a-z0-9-]+)+", RegexOption.IGNORE_CASE)
 
-    fun isProtected(v: Application) = v.note.startsWith(sentNote) || v.note == duplicateNote || v.note == uncertainNote
+    private const val draftNote = "контакты: черновик HR"
+    private const val draftDuplicate = "$draftNote уже подготовлен"
+    private const val pendingNote = "контакты: нет подтверждения отправки или черновика"
+    fun journalStatus(v: Application): String? = when {
+        v.note == draftDuplicate -> "У этого HR уже есть черновик"
+        v.note.startsWith(draftNote) -> "Выполнено · черновик проверен"
+        v.note.startsWith(sentNote) -> "Выполнено · отправлено"
+        v.note == duplicateNote -> "Уже писали"
+        needsCheck(v) -> "Нужно проверить"
+        else -> null
+    }
+    fun needsCheck(v: Application) = v.note == uncertainNote || v.note == pendingNote
+    fun isProtected(v: Application) = v.note.startsWith(sentNote) || v.note == duplicateNote ||
+        v.note.startsWith(draftNote) || needsCheck(v)
+
+    private fun note(state: OdsState) = when (state) {
+        OdsState.SENT -> duplicateNote
+        OdsState.DRAFT -> draftDuplicate
+        OdsState.PENDING -> pendingNote
+    }
+
+    fun historyState(records: Collection<Db.OdsRecord>): OdsState? = when {
+        records.any { it.state == OdsState.SENT } -> OdsState.SENT
+        records.any { it.state == OdsState.DRAFT } -> OdsState.DRAFT
+        records.isNotEmpty() -> OdsState.PENDING
+        else -> null
+    }
 
     fun email(value: String): String? = value.trim().let {
         if (it.length <= 254 && emailPattern.matches(it)) it.lowercase() else null
@@ -68,31 +95,44 @@ object OdsOutreach {
         }
     }
 
+    private data class Task(val group: Group, val pending: Db.OdsRecord? = null) {
+        val verifyOnly get() = pending != null
+        val claim = pending?.attempt ?: UUID.randomUUID().toString()
+    }
+
     suspend fun run(
-        ctx: Context, browser: BrowserAgent, vacancies: List<Application>, status: (String) -> Unit, confirm: suspend (String) -> Boolean,
+        ctx: Context, browser: BrowserAgent, vacancies: List<Application>, sendNow: Boolean,
+        status: (String) -> Unit, confirm: suspend (String) -> Boolean,
     ): String = Db(ctx).use { db ->
         val ownEmails = setOfNotNull(email(Prefs.get(ctx, "email")))
         val ownTelegram = Prefs.get(ctx, "telegram")
-        // Старые отправки могли быть сделаны до появления журнала адресатов.
         val previous = db.list("status = 'saved' AND channel = 'ods'").filter(::isProtected)
         for (group in groups(previous, ownTelegram, ownEmails)) {
-            db.rememberOds(group.keys, "history:" + group.recipients.first().vacancy.vacancyId,
-                sent = group.recipients.any { it.vacancy.note != uncertainNote })
-        }
-        val groups = groups(vacancies, ownTelegram, ownEmails)
-        val history = db.odsHistory()
-        val todo = groups.filter { group ->
-            val legacy = group.recipients.any { it.vacancy.note.startsWith(sentNote) }
-            val sent = legacy || group.keys.any { history[it] == true }
-            val pending = group.keys.any { history[it] == false }
-            if (sent) {
-                db.rememberOds(group.keys, "history:" + group.recipients.first().vacancy.vacancyId)
-                markGroup(db, group, duplicateNote)
-            } else if (pending) {
-                db.rememberOds(group.keys, "history:" + group.recipients.first().vacancy.vacancyId, sent = false)
-                markGroup(db, group, uncertainNote)
+            val state = when {
+                group.recipients.any { it.vacancy.note.startsWith(sentNote) || it.vacancy.note == duplicateNote } -> OdsState.SENT
+                group.recipients.any { it.vacancy.note.startsWith(draftNote) } -> OdsState.DRAFT
+                else -> OdsState.PENDING
             }
-            !sent && !pending
+            db.rememberOds(group.keys, "history:" + group.recipients.first().vacancy.vacancyId, state)
+        }
+        val history = db.odsHistory()
+        val forTelegram = mutableListOf<Task>()
+        val forEmail = mutableListOf<Task>()
+        for (group in groups(vacancies, ownTelegram, ownEmails)) {
+            val records = group.keys.mapNotNull { history[it] }
+            val state = historyState(records)
+            if (state != null) {
+                db.rememberOds(group.keys, "history:" + group.recipients.first().vacancy.vacancyId, state)
+                markGroup(db, group, note(state))
+                if (state != OdsState.PENDING) continue
+            }
+            val pending = records.firstOrNull { it.channel == "telegram" || it.channel == "email" }
+            if (pending == null && (state != null || group.recipients.any { needsCheck(it.vacancy) })) continue
+            val task = Task(group, pending)
+            val hasTg = group.recipients.any { it.telegram.isNotEmpty() }
+            val hasMail = group.recipients.any { it.email.isNotEmpty() }
+            if (hasTg && pending?.channel != "email") forTelegram.add(task)
+            else if (hasMail && pending?.channel != "telegram") forEmail.add(task)
         }
         val limit = Prefs.int(ctx, "limit_ods_tg").coerceAtLeast(1)
         val telegramCap = Prefs.int(ctx, "ods_tg_daily_limit").coerceAtLeast(1)
@@ -100,83 +140,86 @@ object OdsOutreach {
         val template = Prefs.get(ctx, "ods_tg_template")
         val name = Prefs.get(ctx, "name")
         val attachments = AgentEngine.resumeFiles(ctx)
-        if (todo.isNotEmpty() && attachments.isEmpty()) RunLog.add(ctx, "ODS: PDF резюме не загружены, отправка будет без вложений")
-
         fun text(v: Application): String {
             val body = template.replace("{title}", v.title).replace("{url}", v.url)
                 .replace("{company}", v.employer).replace("{name}", name).trim()
             return if (v.url in body) body else listOf(body, v.url).filter { it.isNotBlank() }.joinToString("\n\n")
         }
 
-        val forEmail = mutableListOf<Group>()
-        val forTelegram = todo.filter { group ->
-            val hasTelegram = group.recipients.any { it.telegram.isNotEmpty() }
-            if (!hasTelegram) forEmail.add(group)
-            hasTelegram
-        }
-        var telegramSent = 0
-        var emailSent = 0
+        var sent = 0
+        var tgDrafts = 0
+        var mailDrafts = 0
         var unknown = 0
-        val telegramReady = forTelegram.isNotEmpty() && db.odsSentToday("telegram") < telegramCap && browser.tgEnsureLogin()
-        if (telegramReady) {
-            for ((index, group) in forTelegram.withIndex()) {
+        var unresolved = 0
+        var missingPdf = 0
+        fun done() = sent + tgDrafts + mailDrafts
+        fun atLimit() = done() + unknown >= limit
+        fun finish(task: Task, v: Application, channel: String, draft: Boolean, noPdf: Boolean = false) {
+            db.finishOds(task.claim, v.vacancyId, channel, draft, noPdf)
+            markGroup(db, task.group, if (draft) draftDuplicate else duplicateNote, v.vacancyId)
+            if (!draft) sent++ else if (channel == "telegram") tgDrafts++ else mailDrafts++
+            if (noPdf) missingPdf++
+        }
+        fun unconfirmed(task: Task) {
+            if (task.verifyOnly) unresolved++ else unknown++
+            markGroup(db, task.group, pendingNote)
+        }
+        val action = if (sendNow) "Отправить" else "Подготовить черновик для"
+        if (forTelegram.isNotEmpty() && db.odsDoneToday("telegram") < telegramCap && browser.tgEnsureLogin()) {
+            for ((index, task) in forTelegram.sortedBy { it.verifyOnly }.withIndex()) {
                 coroutineContext.ensureActive()
-                if (telegramSent + unknown >= limit || db.odsSentToday("telegram") >= telegramCap) break
-                val recipient = group.recipients.first { it.telegram.isNotEmpty() }
+                if (atLimit() || db.odsDoneToday("telegram") >= telegramCap) break
+                val group = task.group
+                val recipient = group.recipients.firstOrNull { it.telegram.isNotEmpty() && needsCheck(it.vacancy) }
+                    ?: group.recipients.first { it.telegram.isNotEmpty() }
                 val handle = recipient.telegram.first()
                 val v = recipient.vacancy
-                if (!confirm("Отправить @$handle сообщение по вакансии «${v.title}»?")) continue
-                val claim = UUID.randomUUID().toString()
+                if (!task.verifyOnly && !confirm("$action @$handle по вакансии «${v.title}»?")) continue
                 var reserved = false
-                var previouslySent = false
+                var previousState = OdsState.PENDING
                 Timing.begin(ctx, "ods_tg")
-                status("Telegram: @$handle — «${v.title}»")
-                val result = browser.tgSend(handle, text(v), attachments.isNotEmpty(), v.url) { peer, already ->
+                val result = browser.tgPrepare(handle, text(v), attachments.isNotEmpty(), v.url, sendNow, task.verifyOnly) { peer, already ->
                     val keys = group.keys + "tg-peer:$peer"
-                    reserved = !already && db.reserveOds(keys, claim, "telegram")
+                    reserved = !already && db.reserveOds(keys, task.claim, "telegram")
                     if (!reserved) {
                         val states = db.odsHistory()
-                        previouslySent = already || keys.any { states[it] == true }
-                        db.rememberOds(keys, claim, sent = previouslySent)
+                        previousState = if (already) OdsState.SENT else historyState(keys.mapNotNull { states[it] }) ?: OdsState.PENDING
+                        db.rememberOds(keys, task.claim, previousState)
                     }
                     reserved
                 }
-                when (result) {
-                    BrowserAgent.TgResult.SENT -> {
-                        db.finishOds(claim, v.vacancyId, "telegram")
-                        markGroup(db, group, duplicateNote, v.vacancyId)
-                        telegramSent++
+                val successful = result == BrowserAgent.TgResult.SENT || result == BrowserAgent.TgResult.DRAFT
+                val report = when (result) {
+                    BrowserAgent.TgResult.SENT, BrowserAgent.TgResult.DRAFT -> {
+                        val draft = result == BrowserAgent.TgResult.DRAFT
+                        finish(task, v, "telegram", draft)
+                        if (draft) "черновик проверен" else "отправлено"
                     }
-                    BrowserAgent.TgResult.ALREADY -> markGroup(db, group, if (previouslySent) duplicateNote else uncertainNote)
+                    BrowserAgent.TgResult.ALREADY -> note(previousState).also { markGroup(db, group, it) }
                     BrowserAgent.TgResult.BLOCKED -> {
-                        forEmail.add(group)
-                        db.markOds(v.vacancyId, "контакты: Telegram — писать нельзя")
+                        if (!task.verifyOnly && group.recipients.any { it.email.isNotEmpty() }) forEmail.add(task)
+                        "писать нельзя"
                     }
                     BrowserAgent.TgResult.UNCONFIRMED -> {
-                        unknown++
-                        markGroup(db, group, uncertainNote)
+                        unconfirmed(task)
+                        "сохранение или отправка не подтверждены"
                     }
-                    BrowserAgent.TgResult.FAILED -> {
-                        if (reserved) db.releaseOds(claim)
-                        db.markOds(v.vacancyId, "контакты: Telegram — не отправлено")
+                    BrowserAgent.TgResult.FAILED, BrowserAgent.TgResult.OCCUPIED -> {
+                        if (reserved) db.releaseOds(task.claim)
+                        val reason = if (result == BrowserAgent.TgResult.OCCUPIED) "в чате другой черновик" else "не удалось подготовить"
+                        if (!task.verifyOnly) db.markOds(v.vacancyId, "контакты: Telegram — $reason")
+                        reason
                     }
-                    BrowserAgent.TgResult.NO_LOGIN -> Unit
-                }
-                Timing.end(ctx, result == BrowserAgent.TgResult.SENT)
-                RunLog.add(ctx, "• [ODS → Telegram] @$handle — ${v.title}: " + when (result) {
-                    BrowserAgent.TgResult.SENT -> "отправлено"
-                    BrowserAgent.TgResult.ALREADY -> if (previouslySent) "уже писали" else "есть неподтверждённая отправка"
-                    BrowserAgent.TgResult.BLOCKED -> "писать нельзя"
                     BrowserAgent.TgResult.NO_LOGIN -> "нет входа"
-                    BrowserAgent.TgResult.FAILED -> "не отправлено"
-                    BrowserAgent.TgResult.UNCONFIRMED -> "отправка не подтверждена"
-                })
+                }
+                Timing.end(ctx, successful)
+                RunLog.add(ctx, "• [ODS → Telegram] @$handle — ${v.title}: $report")
                 if (result == BrowserAgent.TgResult.NO_LOGIN) break
-                if (result == BrowserAgent.TgResult.SENT && index < forTelegram.lastIndex && telegramSent < limit) {
+                if (successful && sendNow && !task.verifyOnly && index < forTelegram.lastIndex && !atLimit()) {
                     val min = maxOf(30, Prefs.int(ctx, "ods_tg_delay_min"))
                     val max = maxOf(min, Prefs.int(ctx, "ods_tg_delay_max"))
                     val seconds = (min..max).random()
-                    status("Telegram: пауза $seconds с перед следующим сообщением")
+                    status("Telegram: пауза $seconds с перед следующим контактом")
                     delay(seconds * 1_000L)
                 }
             }
@@ -184,57 +227,58 @@ object OdsOutreach {
             RunLog.add(ctx, "ODS → Telegram: вход не выполнен или достигнут дневной лимит")
         }
 
-        val emailQueue = forEmail.filter { group -> group.recipients.any { it.email.isNotEmpty() } }
         var mailIssue = ""
-        if (emailQueue.isNotEmpty() && telegramSent + unknown < limit && db.odsSentToday("email") < mailCap) {
+        if (forEmail.isNotEmpty() && !atLimit() && db.odsDoneToday("email") < mailCap) {
             val mail = YandexMail(ctx, browser, status)
             browser.desktopMode(true)
             try {
-                for (group in emailQueue) {
+                for (task in forEmail.sortedBy { it.verifyOnly }) {
                     coroutineContext.ensureActive()
-                    if (telegramSent + emailSent + unknown >= limit || db.odsSentToday("email") >= mailCap) break
-                    val recipient = group.recipients.first { it.email.isNotEmpty() }
+                    if (atLimit() || db.odsDoneToday("email") >= mailCap) break
+                    val recipient = task.group.recipients.firstOrNull { it.email.isNotEmpty() && needsCheck(it.vacancy) }
+                        ?: task.group.recipients.first { it.email.isNotEmpty() }
                     val address = recipient.email.first()
                     val v = recipient.vacancy
-                    val claim = UUID.randomUUID().toString()
-                    if (!confirm("Отправить письмо на $address по вакансии «${v.title}»?")) continue
-                    status("Почта: $address — «${v.title}»")
-                    val result = mail.send(address, "Отклик на вакансию «${v.title}»", text(v), attachments.map { it.name }) {
-                        db.reserveOds(group.keys, claim, "email")
+                    if (!task.verifyOnly && !confirm("$action $address по вакансии «${v.title}»?")) continue
+                    Timing.begin(ctx, "ods_tg")
+                    val result = mail.prepare(address, "Отклик на вакансию «${v.title}»", text(v),
+                        attachments.map { it.name }, sendNow, task.verifyOnly) {
+                        db.reserveOds(task.group.keys, task.claim, "email")
                     }
-                    when (result) {
-                        YandexMail.Result.SENT -> {
-                            db.finishOds(claim, v.vacancyId, "email")
-                            markGroup(db, group, duplicateNote, v.vacancyId)
-                            emailSent++
+                    val report = when (result) {
+                        YandexMail.Result.SENT, YandexMail.Result.DRAFT, YandexMail.Result.DRAFT_TEXT -> {
+                            finish(task, v, "email", result != YandexMail.Result.SENT, result == YandexMail.Result.DRAFT_TEXT)
+                            when (result) {
+                                YandexMail.Result.SENT -> "отправлено"
+                                YandexMail.Result.DRAFT_TEXT -> "черновик проверен, проверьте PDF"
+                                else -> "черновик проверен"
+                            }
                         }
                         YandexMail.Result.UNCONFIRMED -> {
-                            unknown++
-                            markGroup(db, group, uncertainNote)
+                            unconfirmed(task)
+                            "сохранение или отправка не подтверждены"
                         }
                         YandexMail.Result.UNAVAILABLE -> {
+                            db.releaseOds(task.claim)
                             mailIssue = mail.issue
                             db.markOds(v.vacancyId, "контакты: $mailIssue")
+                            mailIssue
                         }
-                        YandexMail.Result.ALREADY -> continue
-                    }
-                    RunLog.add(ctx, "• [ODS → почта] $address — ${v.title}: " + when (result) {
-                        YandexMail.Result.SENT -> "отправлено"
-                        YandexMail.Result.UNCONFIRMED -> "отправка не подтверждена"
-                        YandexMail.Result.UNAVAILABLE -> mailIssue
                         YandexMail.Result.ALREADY -> "уже обработано"
-                    })
-                    if (result != YandexMail.Result.SENT) break
+                    }
+                    Timing.end(ctx, result in listOf(YandexMail.Result.SENT, YandexMail.Result.DRAFT, YandexMail.Result.DRAFT_TEXT))
+                    RunLog.add(ctx, "• [ODS → почта] $address — ${v.title}: $report")
+                    if (result == YandexMail.Result.UNAVAILABLE || (!task.verifyOnly && result == YandexMail.Result.UNCONFIRMED)) break
                 }
             } finally {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { browser.desktopMode(false) }
             }
         }
         val summary = buildString {
-            append("ODS: Telegram — $telegramSent, почта — $emailSent.")
-            if (todo.isEmpty()) append(" Новых получателей нет.")
-            if (unknown > 0) append(" Не подтверждено: $unknown. Проверьте историю отправок.")
-            if (mailIssue.isNotEmpty()) append(" $mailIssue")
+            append("ODS: выполнено ${done()}. Черновики Telegram — $tgDrafts, Яндекс Почта — $mailDrafts. Отправлено — $sent.")
+            if (mailIssue.isNotBlank()) append(" $mailIssue")
+            if (missingPdf > 0) append(" Проверьте PDF в письмах: $missingPdf.")
+            if (unknown + unresolved > 0) append(" Не подтверждено: ${unknown + unresolved}. Повтор заблокирован.")
         }
         RunLog.add(ctx, summary)
         status(summary)

@@ -30,7 +30,7 @@ import kotlin.coroutines.coroutineContext
 object AgentEngine {
     sealed class Prompt {
         data class Human(val reason: String) : Prompt()
-        data class Confirm(val question: String) : Prompt()
+        data class Confirm(val question: String, val positive: String = "Отправить") : Prompt()
         data class Mail(val address: String, val subject: String, val body: String, val reason: String) : Prompt()
     }
 
@@ -210,7 +210,7 @@ object AgentEngine {
                 single -> runSingle(ctx, a, llm, source)
                 target == "linkedin" -> try { a.desktopMode(true); runLinkedIn(ctx, a, llm) } finally { a.desktopMode(false) }
                 target == "habr" -> runHabr(ctx, a, llm)
-                target == "ods_tg" || target == "ods_scan" -> runOdsOutreach(ctx, a, target == "ods_scan")
+                target == "ods_tg" || target == "ods_scan" -> runOdsOutreach(ctx, a, target == "ods_scan", source == "ods_send")
                 Sites.byKey(target) != null -> runSite(ctx, a, llm, Sites.byKey(target)!!)
                 else -> runSession(ctx, a, llm)
             }
@@ -337,15 +337,15 @@ object AgentEngine {
         summary
     }
 
-    private suspend fun runOdsOutreach(ctx: Context, browser: BrowserAgent, preview: Boolean): String {
+    private suspend fun runOdsOutreach(ctx: Context, browser: BrowserAgent, preview: Boolean, sendNow: Boolean): String {
         val scan = Ods.scan(ctx, browser) { status.value = it }
         RunLog.add(ctx, scan.summary)
         status.value = scan.summary
         if (preview || scan.vacancies.isEmpty()) return scan.summary
         attachBoth = true
         try {
-            return OdsOutreach.run(ctx, browser, scan.vacancies, status = { status.value = it }) { question ->
-                !needConfirm(ctx, "ods_tg") || ask(ctx, Prompt.Confirm(question), question)
+            return OdsOutreach.run(ctx, browser, scan.vacancies, sendNow, status = { status.value = it }) { question ->
+                !needConfirm(ctx, "ods_tg") || ask(ctx, Prompt.Confirm(question, if (sendNow) "Отправить" else "Подготовить"), question)
             }
         } finally {
             attachBoth = false

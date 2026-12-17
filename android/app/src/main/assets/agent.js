@@ -409,6 +409,18 @@ window.__ag = (function () {
       });
       if (!clean(el.innerText)) { el.innerText = text; el.dispatchEvent(new Event('input', { bubbles: true })); }
     },
+    // Ввод и проверка разделены. Проверку повторяем после полной перезагрузки чата.
+    tgDraft(text, peer, write) {
+      const input = telegramInput();
+      if (!input || this.tgPeer() !== peer || !clean(text)) return 'missing';
+      const read = () => clean(input.innerText.replace(/[\u200b\ufeff]/g, ''));
+      if (read() === clean(text)) return 'match';
+      if (read()) return 'occupied';
+      if (!write) return 'empty';
+      this._tgInsert(input, text);
+      input.blur();
+      return read() === clean(text) ? 'typed' : 'incomplete';
+    },
     // Скрепка → «Документ/Файл» (откроется выбор файла — приложение подставит резюме)
     tgAttach() {
       const btn = [...document.querySelectorAll('.attach-file, button.btn-icon.attach-file, .chat-input [class*="attach"]')].find(vis);

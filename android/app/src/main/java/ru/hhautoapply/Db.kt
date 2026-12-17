@@ -32,7 +32,7 @@ data class JournalPage(val entries: List<Application>, val total: Int)
 private const val applicationColumns = "vacancy_id, title, employer, url, form_url, language, status, channel, letter, created_at, error"
 
 /** Журнал откликов. status: applied / dry_run / needs_browser / manual / skipped / failed */
-class Db(ctx: Context) : SQLiteOpenHelper(ctx, "applications.db", null, 4) {
+class Db(ctx: Context) : SQLiteOpenHelper(ctx, "applications.db", null, 5) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE applications (
@@ -59,6 +59,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "applications.db", null, 4) {
         }
         if (oldVersion < 3) createOdsOutreach(db)
         if (oldVersion < 4) createJournal(db)
+        if (oldVersion in 3..4) db.execSQL("ALTER TABLE ods_outreach ADD COLUMN draft_on TEXT")
     }
 
     private fun createJournal(db: SQLiteDatabase) {
@@ -87,9 +88,9 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "applications.db", null, 4) {
         )
     }
 
-    // sent_on = NULL: отправка могла начаться. Пустая дата: отправляли раньше, дата неизвестна.
+    // sent_on и draft_on одновременно NULL означают незавершённую проверку. Пустая дата — история.
     private fun createOdsOutreach(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE ods_outreach (recipient TEXT PRIMARY KEY, attempt TEXT NOT NULL, channel TEXT NOT NULL, sent_on TEXT)")
+        db.execSQL("CREATE TABLE ods_outreach (recipient TEXT PRIMARY KEY, attempt TEXT NOT NULL, channel TEXT NOT NULL, sent_on TEXT, draft_on TEXT)")
     }
 
     private fun now() = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
@@ -148,9 +149,21 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "applications.db", null, 4) {
             "channel = 'ods' AND vacancy_id = ?", arrayOf(vacancyId))
     }
 
-    fun odsHistory(): Map<String, Boolean> =
-        readableDatabase.rawQuery("SELECT recipient, sent_on FROM ods_outreach", null).use { cursor ->
-            buildMap { while (cursor.moveToNext()) put(cursor.getString(0), !cursor.isNull(1)) }
+    data class OdsRecord(val state: OdsState, val attempt: String, val channel: String)
+    enum class OdsState { SENT, DRAFT, PENDING }
+
+    fun odsHistory(): Map<String, OdsRecord> =
+        readableDatabase.rawQuery("SELECT recipient, sent_on, draft_on, attempt, channel FROM ods_outreach", null).use { cursor ->
+            buildMap {
+                while (cursor.moveToNext()) {
+                    val state = when {
+                        !cursor.isNull(1) -> OdsState.SENT
+                        !cursor.isNull(2) -> OdsState.DRAFT
+                        else -> OdsState.PENDING
+                    }
+                    put(cursor.getString(0), OdsRecord(state, cursor.getString(3), cursor.getString(4)))
+                }
+            }
         }
 
     fun reserveOds(keys: Set<String>, attempt: String, channel: String): Boolean {
@@ -168,12 +181,15 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "applications.db", null, 4) {
         }
     }
 
-    fun rememberOds(keys: Set<String>, attempt: String, sent: Boolean = true) {
+    fun rememberOds(keys: Set<String>, attempt: String, state: OdsState) {
         val sql = writableDatabase
         sql.beginTransaction()
         try {
             for (key in keys) {
-                val values = odsRecipient(key, attempt, "history").apply { if (sent) put("sent_on", "") }
+                val values = odsRecipient(key, attempt, "history").apply {
+                    if (state == OdsState.SENT) put("sent_on", "")
+                    if (state == OdsState.DRAFT) put("draft_on", "")
+                }
                 sql.insertWithOnConflict("ods_outreach", null, values, SQLiteDatabase.CONFLICT_IGNORE)
             }
             sql.setTransactionSuccessful()
@@ -188,15 +204,18 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "applications.db", null, 4) {
         put("channel", channel)
     }
 
-    fun finishOds(attempt: String, vacancyId: String, channel: String) {
+    fun finishOds(attempt: String, vacancyId: String, channel: String, draft: Boolean, missingPdf: Boolean = false) {
         val sql = writableDatabase
         sql.beginTransaction()
         try {
             val date = today()
-            sql.update("ods_outreach", ContentValues().apply { put("sent_on", date) },
-                "attempt = ?", arrayOf(attempt))
-            val how = if (channel == "telegram") "Telegram" else "email"
-            markOds(vacancyId, "контакты: написали HR по $how $date")
+            val field = if (draft) "draft_on" else "sent_on"
+            val updated = sql.update("ods_outreach", ContentValues().apply { put(field, date) },
+                "attempt = ? AND channel = ? AND sent_on IS NULL AND draft_on IS NULL", arrayOf(attempt, channel))
+            check(updated > 0)
+            val how = if (channel == "telegram") "Telegram" else "Яндекс Почта"
+            val note = if (draft) "контакты: черновик HR · $how · $date" else "контакты: написали HR по $how $date"
+            markOds(vacancyId, note + if (missingPdf) " · проверьте PDF" else "")
             sql.setTransactionSuccessful()
         } finally {
             sql.endTransaction()
@@ -204,13 +223,13 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "applications.db", null, 4) {
     }
 
     fun releaseOds(attempt: String) {
-        writableDatabase.delete("ods_outreach", "attempt = ? AND sent_on IS NULL", arrayOf(attempt))
+        writableDatabase.delete("ods_outreach", "attempt = ? AND sent_on IS NULL AND draft_on IS NULL", arrayOf(attempt))
     }
 
-    fun odsSentToday(channel: String): Int {
+    fun odsDoneToday(channel: String): Int {
         val date = today()
         val current = readableDatabase.rawQuery(
-            "SELECT COUNT(DISTINCT attempt) FROM ods_outreach WHERE channel = ? AND sent_on = ?", arrayOf(channel, date),
+            "SELECT COUNT(DISTINCT attempt) FROM ods_outreach WHERE channel = ? AND COALESCE(sent_on, draft_on) = ?", arrayOf(channel, date),
         ).use { it.moveToFirst(); it.getInt(0) }
         if (channel != "telegram") return current
         return current + readableDatabase.rawQuery(
