@@ -20,10 +20,12 @@ internal class YandexMail(private val page: Page, private val status: (String) -
         suspend fun readSeparate(data: JSONObject): String?
         suspend fun login(): Boolean
         suspend fun help(data: JSONObject, reason: String, recover: Boolean): Choice
+        fun trace(stage: String) {}
         suspend fun pause(ms: Long) = delay(ms)
     }
 
     constructor(ctx: Context, browser: BrowserAgent, status: (String) -> Unit) : this(object : Page {
+        override fun trace(stage: String) = DailyLog.event(ctx, "ODS · Почта", stage)
         private val script = ctx.assets.open("yandex-mail.js").bufferedReader().use { it.readText() }
         override suspend fun open(url: String): Boolean {
             if (url != "about:blank") return browser.open(url)
@@ -52,6 +54,9 @@ internal class YandexMail(private val page: Page, private val status: (String) -
     ): Result {
         issue = ""
         // У старой попытки уже есть бронь. Повтор может восстановить только черновик.
+        var recovering = false
+        var sendAttempted = false
+        var asked = false
         val canSend = sendNow && !verifyOnly
         val data = JSONObject().put("to", address).put("subject", subject).put("text", text)
             .put("files", JSONArray(files)).put("sendNow", canSend)
@@ -86,8 +91,29 @@ internal class YandexMail(private val page: Page, private val status: (String) -
 
         suspend fun readDraft() = verified(waitFor("verifyDraft", 14))
 
-        // null означает, что пользователь явно выбрал создание недостающего черновика.
-        suspend fun verify(recover: Boolean): Result? {
+        suspend fun help(reason: String, allowCreate: Boolean): Choice {
+            if (asked) return Choice.SKIP
+            asked = true
+            page.trace("Запрошена помощь · $reason")
+            return page.help(data, reason, allowCreate)
+        }
+
+        // Перепроверяем до конца окна синхронизации. Непрочитанная папка не равна пустой.
+        suspend fun findDraft(): String {
+            var missing = 0
+            repeat(18) { index ->
+                if (index > 0) page.pause(600)
+                when (val state = step("openDraft")) {
+                    "missing" -> missing++
+                    "wait", "null", "navigating" -> missing = 0
+                    else -> return state
+                }
+            }
+            return if (missing >= 3) "missing" else "timeout"
+        }
+
+        // null разрешает один переход к написанию черновика. Отправлять при этом запрещено.
+        suspend fun verify(): Result? {
             status("Яндекс Почта — ищу письмо для $address в «Черновиках»")
             if (!page.open("about:blank") || !page.open(HOME + "#drafts")) return problem("не удалось открыть «Черновики»")
             var folder = waitFor("folder", 12)
@@ -96,20 +122,25 @@ internal class YandexMail(private val page: Page, private val status: (String) -
                 folder = waitFor("folder", 12)
             }
             if (folder == "login") return problem("вход не выполнен", true)
-            val found = if (folder == "folder") waitFor("openDraft", 18) else "wrong-folder"
-            if (found == "opened") {
-                readDraft()?.let { return it }
+            val found = if (folder == "folder") findDraft() else "wrong-folder"
+            val allowRetry = !recovering && !sendAttempted
+            if (found == "opened") readDraft()?.let { return it }
+            if (found == "missing") {
+                if (allowRetry) return null
+                return problem(if (sendAttempted) "нет подтверждения отправки, повтор заблокирован"
+                    else "после повторного сохранения письма нет в «Черновиках»")
             }
             val reason = when (found) {
                 "opened" -> "Поля открытого черновика не совпали"
                 "occupied" -> "Уже открыт редактор"
                 "ambiguous" -> "Несколько писем с этой темой"
                 "wrong-folder" -> "Откройте «Черновики»"
-                else -> "Письмо не найдено в «Черновиках»"
+                "partial" -> "У адресата уже есть черновик с другой темой"
+                else -> "Не удалось прочитать список черновиков"
             }
             // Никогда не предлагаем новый экземпляр поверх уже открытого или неоднозначного письма.
-            val allowCreate = recover && (found == "timeout" || (found == "wrong-folder" && step("mailbox") == "idle"))
-            when (page.help(data, reason, allowCreate)) {
+            val allowCreate = allowRetry && found in setOf("timeout", "wrong-folder") && step("mailbox") == "idle"
+            when (help(reason, allowCreate)) {
                 Choice.CREATE -> if (allowCreate) return null
                 Choice.CHECK -> readDraft()?.let { return it }
                 Choice.SKIP -> Unit
@@ -117,75 +148,90 @@ internal class YandexMail(private val page: Page, private val status: (String) -
             return problem(reason)
         }
 
-        suspend fun verifySaved(): Result = checkNotNull(verify(false))
-
-        suspend fun manual(reason: String): Result {
+        suspend fun manual(reason: String): Result? {
             if (!claim()) return Result.ALREADY
             val hint = if (reason.startsWith("Сохраните")) reason else "$reason. Сохраните письмо вручную и нажмите «Проверить»"
-            if (page.help(data, hint, false) != Choice.CHECK) return problem(reason)
-            return verifySaved()
+            if (help(hint, false) != Choice.CHECK) return problem(reason)
+            return verify()
         }
 
-        suspend fun save(): Result {
+        suspend fun save(): Result? {
             status("Яндекс Почта — жду сохранения черновика для $address")
             // Проверяем поля ещё раз после загрузки файлов. Долгая загрузка не должна закрывать редактор.
             val state = when (val saving = waitFor("saveDraft", 55)) {
                 "saving", "autosave" -> waitFor("saved", 17)
                 else -> saving
             }
+            page.trace(when (state) {
+                "saved" -> "Яндекс сообщил о сохранении"
+                "closed" -> "Редактор закрылся"
+                "error" -> "Ошибка сохранения"
+                else -> "Нет подтверждения сохранения"
+            })
             return when (state) {
-                "saved", "closed" -> verifySaved()
+                "saved", "closed" -> verify()
                 "wrong-address" -> problem("проверьте получателя и копии")
                 "error" -> manual("Яндекс сообщил об ошибке сохранения")
                 else -> {
                     status("Яндекс Почта — проверяю «Черновики» во второй вкладке")
-                    verified(page.readSeparate(data)) ?: manual("Сохраните и закройте письмо, затем нажмите «Проверить»")
+                    verified(page.readSeparate(data))?.let { return it }
+                    if (step("mailbox") == "idle") verify()
+                    else manual("Сохраните и закройте письмо, затем нажмите «Проверить»")
                 }
             }
         }
 
-        if (verifyOnly) {
-            verify(true)?.let { return it }
-            status("Яндекс Почта — восстанавливаю только черновик для $address")
-        }
-        if (!page.open(HOME)) return problem("не удалось открыть почту")
-        var state = waitFor("inbox", 16)
-        if (state == "login") {
-            if (!page.login()) return problem("нужен вход", true)
-            state = waitFor("inbox", 18)
-            if (state == "login") return problem("вход не выполнен", true)
-        }
-        if (state == "draft") {
-            if (step("check") != "ready") return problem("открыто другое письмо, закройте его")
-            if (!claim()) return Result.ALREADY
-            return save()
-        }
-        if (state != "opened" || waitFor("editor", 10) == "timeout") {
-            if (step("mailbox") == "idle" && !page.open(HOME + "#compose")) return problem("не найден редактор письма")
-        }
-        status("Яндекс Почта — заполняю адрес для $address")
-        if (!claim()) return Result.ALREADY
-        val fields = listOf("address" to "поле «Кому»", "subject" to "адрес получателя", "body" to "тему", "check" to "текст")
-        for ((action, field) in fields) {
-            when (waitFor(action, if (action == "address") 18 else 8)) {
-                "entered", "filled", "ready" -> page.pause(400)
-                "wrong-address" -> return problem("неверный или лишний адрес в письме")
-                "multiple", "draft" -> return manual("Проверьте открытый редактор. Чужой текст не изменён")
-                else -> return manual("Не удалось проверить $field")
+        suspend fun compose(): Result? {
+            // При восстановлении «Написать» доступно прямо в «Черновиках».
+            if (!recovering && !page.open(HOME)) return problem("не удалось открыть почту")
+            var state = waitFor("inbox", 16)
+            if (state == "login") {
+                if (!page.login()) return problem("нужен вход", true)
+                state = waitFor("inbox", 18)
+                if (state == "login") return problem("вход не выполнен", true)
             }
+            if (state == "draft") {
+                if (step("check") != "ready") return problem("открыто другое письмо, закройте его")
+                if (!claim()) return Result.ALREADY
+                return save()
+            }
+            if (state != "opened" || waitFor("editor", 10) == "timeout") {
+                if (step("mailbox") == "idle" && !page.open(HOME + "#compose")) return problem("не найден редактор письма")
+            }
+            page.trace("Заполнение полей письма")
+            status("Яндекс Почта — заполняю адрес для $address")
+            if (!claim()) return Result.ALREADY
+            val fields = listOf("address" to "поле «Кому»", "subject" to "адрес получателя", "body" to "тему", "check" to "текст")
+            for ((action, field) in fields) {
+                when (waitFor(action, if (action == "address") 18 else 8)) {
+                    "entered", "filled", "ready" -> page.pause(400)
+                    "wrong-address" -> return problem("неверный или лишний адрес в письме")
+                    "multiple", "draft" -> return manual("Проверьте открытый редактор. Чужой текст не изменён")
+                    else -> return manual("Не удалось проверить $field")
+                }
+            }
+            if (files.isNotEmpty()) {
+                status("Яндекс Почта — прикрепляю PDF")
+                if (step("attach") != "uploading") return save()
+                page.pause(1800)
+            }
+            if (!canSend || recovering) return save()
+            when (waitFor("ready", 45)) {
+                "ready" -> Unit
+                "wrong-address" -> return problem("неверный или лишний адрес")
+                else -> return save()
+            }
+            sendAttempted = true
+            if (step("send") == "clicked" && waitFor("sent", 40) == "sent") return Result.SENT
+            return verify()
         }
-        if (files.isNotEmpty()) {
-            status("Яндекс Почта — прикрепляю PDF")
-            if (step("attach") != "uploading") return save()
-            page.pause(1800)
-        }
-        if (!canSend) return save()
-        when (waitFor("ready", 45)) {
-            "ready" -> Unit
-            "wrong-address" -> return problem("неверный или лишний адрес")
-            else -> return save()
-        }
-        if (step("send") == "clicked" && waitFor("sent", 40) == "sent") return Result.SENT
-        return verifySaved()
+
+        val first = if (verifyOnly) verify() else compose()
+        if (first != null) return first
+        recovering = true
+        data.put("sendNow", false)
+        page.trace("Создаю недостающий черновик без отправки")
+        status("Яндекс Почта — создаю черновик для $address без отправки")
+        return checkNotNull(compose())
     }
 }

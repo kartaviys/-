@@ -99,6 +99,16 @@ const agent = asset('agent.js'), mail = asset('yandex-mail.js');
     message.sendNow=false;
     await open('about:blank','');
     await open('https://mail.yandex.ru/#drafts','<div class="mail-MessageSnippet">Other</div>');
+    assert.equal(await step('openDraft'),'missing');
+    await p.evaluate(()=>document.body.innerHTML='<button>Написать</button>');
+    assert.equal(await step('openDraft'),'wait');
+    await p.evaluate(()=>document.body.insertAdjacentHTML('beforeend','<div>В этой папке нет писем</div>'));
+    assert.equal(await step('openDraft'),'missing');
+    await p.evaluate(()=>document.body.innerHTML='<nav>Черновики 23</nav><main><div>a@example.org (Без темы)</div><div>b@example.org (Без темы)</div></main>');
+    assert.equal(await step('openDraft'),'missing');
+    await p.evaluate(()=>document.body.innerHTML='<div data-mid="12">hr@example.org (Без темы)</div>');
+    assert.equal(await step('openDraft'),'partial');
+    await p.evaluate(()=>document.body.innerHTML='<div aria-busy="true">Загрузка</div><div data-mid="12">Other</div>');
     assert.equal(await step('openDraft'),'wait');
     await p.evaluate(f => {
       document.body.innerHTML='<div class="mail-MessageSnippet">ML hr@example.org</div>';
@@ -127,7 +137,13 @@ const agent = asset('agent.js'), mail = asset('yandex-mail.js');
     assert.equal(await step('folder'),'navigating');
     assert.equal(await step('folder'),'folder');
     await p.evaluate(html=>{
-      document.body.innerHTML=html;
+      document.body.innerHTML='<button>Написать</button><a href="#drafts">Черновики 23</a>'+
+        Array.from({length:23},(_,i)=>'<div class="mail-MessageSnippet">other'+i+'@example.org (Без темы)</div>').join('');
+      document.querySelector('button').onclick=()=>{document.body.innerHTML=html};
+    },popup);
+    assert.equal(await step('openDraft'),'missing');
+    assert.equal(await step('inbox'),'opened');
+    await p.evaluate(()=>{
       document.querySelector('[aria-label="Кому"]').onblur = event => {
         const addr = event.target.innerText.trim();
         document.querySelector('.composeYabbles').innerHTML = '<span class="Yabble" data-email="'+addr+'">HR</span>';
@@ -139,7 +155,7 @@ const agent = asset('agent.js'), mail = asset('yandex-mail.js');
         document.body.innerHTML='';
       };
       document.querySelector('button:last-child').onclick=()=>{localStorage.wrongSend='1'};
-    },popup);
+    });
     assert.equal(await step('address'),'entered');
     assert.equal(await step('subject'),'entered');
     assert.equal(await step('body'),'filled');
@@ -178,6 +194,34 @@ const agent = asset('agent.js'), mail = asset('yandex-mail.js');
     const external='https://careers.example.org/jobs/12';
     await open(sj,'<main><h1>Data analyst</h1><a target="_blank" href="'+external+'">Откликнуться на сайте работодателя</a><aside><a href="https://ads.example.org">Откликнуться</a></aside></main>');
     assert.equal(await p.evaluate(()=>__ag.sjExternal()),external);
+    const warning='Компания принимает отклики только от тех соискателей, которые заполнили анкету на ее сайте.';
+    for (const url of [sj,'https://geekjob.ru/vacancy/123456789012345678901234']) {
+      await open(url,'<main><p>'+warning+'</p><button>Откликнуться</button></main>');
+      const id=await p.evaluate(()=>{
+        window.count=0;
+        document.querySelector('button').onclick=e=>{
+          count++;
+          if (count===1) e.target.innerHTML='<svg width="18" height="18"></svg>';
+          else document.body.innerHTML='<main><form><textarea></textarea></form></main>';
+        };
+        return JSON.parse(__ag.snapshot()).elements[0].id;
+      });
+      const portal = retry=>p.evaluate(([id,retry])=>__ag.portalButton(id,retry),[id,retry]);
+      assert.equal(await portal(false),'external');
+      assert.equal(await p.evaluate(id=>__ag.click(id,true),id),'ok');
+      assert.equal(await portal(true),'busy');
+      assert.equal(await p.evaluate(()=>count),1);
+      await p.evaluate(()=>document.querySelector('button').innerText='Откликнуться');
+      assert.equal(await portal(true),'ok');
+      assert.equal(await portal(true),'changed');
+      assert.equal(await p.evaluate(()=>count),2);
+      assert.equal(await p.evaluate(()=>__ag.sjStage()),'form');
+    }
+    for (const fixture of ['<button>Откликнуться</button>', warning+'<form><button>Откликнуться</button></form>',
+      warning+'<button>Отправить</button>',warning+'<button>Откликнуться</button><div role="dialog">Регистрация</div>']) {
+      await open(sj,'<main>'+fixture+'</main>');
+      assert.equal(await p.evaluate(()=>__ag.portalButton(JSON.parse(__ag.snapshot()).elements[0].id,true)),'changed');
+    }
     await open(external,'<main><div role="dialog"><h2>Регистрация</h2><input type=password value="not-for-the-model"></div></main>');
     assert.equal(await p.evaluate(()=>__ag.sjStage()),'auth');
     assert.ok(!(await p.evaluate(()=>__ag.snapshot())).includes('not-for-the-model'));

@@ -44,7 +44,7 @@ class BrowserAgent(
     private var hhId = ""
     private fun trace(stage: String) {
         val source = AgentEngine.target.value
-        if (source == "hh" || source == "superjob" || source == "single") {
+        if (source == "hh" || source == "superjob" || source == "geekjob" || source == "single") {
             val prefix = if (source == "hh" && hhId.isNotEmpty()) "hh #$hhId" else source
             DailyLog.event(ctx, prefix, stage)
         }
@@ -209,6 +209,33 @@ class BrowserAgent(
         return Outcome.SKIPPED
     }
 
+    private suspend fun awaitPortal(url: String, id: String, allowRetry: Boolean): Boolean {
+        val transition = PortalTransition()
+        status("Жду открытия анкеты работодателя…")
+        trace("Ожидание перехода после нажатия")
+        while (true) {
+            delay(500)
+            if (currentUrl() != url) return true
+            val state = call("window.__ag.portalButton(${q(id)})")
+            when (transition.poll(state)) {
+                PortalTransition.Decision.NEXT -> return true
+                PortalTransition.Decision.WAIT -> continue
+                PortalTransition.Decision.RETRY -> {
+                    if (!allowRetry) break
+                    if (currentUrl() != url) return true
+                    // Повторно сверяем кнопку и предупреждение сайта непосредственно перед нажатием.
+                    if (call("window.__ag.portalButton(${q(id)},true)") == "ok") {
+                        trace("Повторное открытие внешней анкеты")
+                        status("Повторно открываю анкету работодателя…")
+                    }
+                }
+                PortalTransition.Decision.HELP -> break
+            }
+        }
+        trace("Переход к анкете не подтверждён")
+        return human("Анкета не открылась. Откройте её в этом окне и нажмите «Готово», чтобы агент продолжил.")
+    }
+
     /** Доводит отклик до конца на текущей странице. */
     /**
      * @param guard проверка перед каждым шагом (со 2-го): вернула результат — агент останавливается.
@@ -223,6 +250,7 @@ class BrowserAgent(
         var returnedToJob = false
         val submitted = mutableSetOf<String>()
         val sj = superJobUrl != null
+        val openedPortals = mutableSetOf<String>()
         val resumeTitle = Prefs.get(ctx, if (g.language == "en") "en_title" else "ru_title")
         for (step in 1..maxSteps) {
             if (!passBlockers()) return Outcome.SKIPPED
@@ -341,7 +369,25 @@ class BrowserAgent(
                             return Outcome.SKIPPED
                         }
                     }
-                    call("window.__ag.click(${q(id)}, $sj)")
+                    val url = currentUrl()
+                    val portal = EmployerSites.host(url)?.let { host ->
+                        (sj && EmployerSites.superJob(host)) || host == "geekjob.ru" || host.endsWith(".geekjob.ru")
+                    } == true
+                    val state = if (portal) call("window.__ag.portalButton(${q(id)})") else ""
+                    if (state == "busy") {
+                        if (!awaitPortal(url, id, false)) return Outcome.SKIPPED
+                        continue
+                    }
+                    val external = state == "external"
+                    if (external && !openedPortals.add(url.substringBefore('?').substringBefore('#'))) {
+                        trace("Повторный цикл перехода заблокирован")
+                        return Outcome.SKIPPED
+                    }
+                    val clicked = call("window.__ag.click(${q(id)}, ${sj || external})")
+                    if (portal && clicked == "ok" && (external || call("window.__ag.portalButton(${q(id)})") == "busy")) {
+                        if (!awaitPortal(url, id, external)) return Outcome.SKIPPED
+                    }
+                    clicked
                 }
                 "type" -> {
                     val label = el?.optString("text").orEmpty() + " " + el?.optString("name").orEmpty()
@@ -580,7 +626,7 @@ class BrowserAgent(
                     when (state) {
                         "opened" -> action = "verifyDraft"
                         "verified", "verified-text" -> if (action == "verifyDraft") return@withTimeoutOrNull state
-                        "wait", "null", "wrong-folder" -> Unit
+                        "wait", "null", "missing", "wrong-folder" -> Unit
                         else -> return@withTimeoutOrNull null
                     }
                     delay(500)

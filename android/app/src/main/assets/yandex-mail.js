@@ -29,33 +29,53 @@ function yandexMail(action, mail) {
     link.click();
     return 'navigating';
   }
+  const composing = () => subjects.length > 0 ||
+    shown(document,'.ComposePopup,.ComposeReact,.composeReact,[data-testid="compose"],[class*="ComposeWindow"]').length > 0;
   if (action === 'openDraft') {
     if (!draftFolder) return 'wrong-folder';
-    if (subjects.length) return 'occupied';
-    const selector = '.mail-MessageSnippet,.mail-MessageSnippet-Wrapper,[data-testid*="message-snippet"],[data-testid="message-row"],[class*="MessageListItem"],[class*="MessageSnippet-Wrapper"],[role="row"],[data-message-id],a[href*="#drafts/"],a[href*="#compose/"]';
-    const rows = shown(document, selector).filter(row => !row.parentElement.closest(selector));
+    if (composing()) return 'occupied';
+    if (shown(document,'[aria-busy="true"],[role="progressbar"],[data-testid="messages-loading"]').length) return 'wait';
+    const selector = '.mail-MessageSnippet,.mail-MessageSnippet-Wrapper,.js-message-snippet,[data-mid],[data-testid="message-list-item"],[class~="MessageSnippet"],[data-testid*="message-snippet"],[data-testid="message-row"],[class*="MessageListItem"],[class*="MessageSnippet-Wrapper"],[role="row"],[data-message-id],a[href*="#drafts/"],a[href*="#compose/"]';
+    const rows = shown(document, selector).filter(row => !row.parentElement.closest(selector) &&
+      !row.closest('nav,[role="navigation"]') && !row.querySelector('[role="columnheader"]') && value(row));
+    const hasRecipient = row => row.outerHTML.toLowerCase().includes(mail.to.toLowerCase());
+    const normalized = s => clean(s).replace(/[«»“”"]/g, '').toLowerCase();
     const candidates = rows.filter(row => {
       const text = clean([row.innerText, row.title, ...all(row, '[title],[aria-label]').flatMap(el =>
         [el.title, el.getAttribute('aria-label')])].join(' '));
-      return text.includes(clean(mail.subject));
+      return normalized(text).includes(normalized(mail.subject));
     });
-    const matching = candidates.filter(row => row.outerHTML.toLowerCase().includes(mail.to.toLowerCase()));
+    const matching = candidates.filter(hasRecipient);
     const row = only(matching) || only(candidates);
-    if (!row) return candidates.length > 1 ? 'ambiguous' : 'wait';
+    if (!row) {
+      if (candidates.length) return 'ambiguous';
+      // Адресат без темы может быть частично сохранённым письмом.
+      if (rows.some(hasRecipient)) return 'partial';
+      const screen = normalized(document.body.innerText);
+      if (screen.includes(normalized(mail.subject)) || screen.includes(mail.to.toLowerCase())) return 'wait';
+      const empty = /^(?:в (?:этой )?папке (?:черновики )?(?:пока )?нет писем|в черновиках (?:пока )?(?:пусто|нет писем)|(?:папка )?черновики пуст[аы]|нет черновиков|no drafts|this folder is empty)[!.]?$/i;
+      const emptyFolder = document.body.innerText.split('\n').some(line => empty.test(normalized(line)));
+      const loaded = rows.some(row => row.matches('[data-mid],[data-message-id],[data-testid*="message"],[class*="MessageSnippet"],[class*="MessageListItem"],.js-message-snippet,a[href*="#drafts/"],a[href*="#compose/"]') ||
+        row.querySelector('[role="cell"],[role="gridcell"]') || /@|без темы|no subject/i.test(value(row)));
+      // В компактной вёрстке у строк может не быть стабильных классов.
+      const listText = clean((document.querySelector('main,[role=main]') || document.body).innerText);
+      const textRows = /(?:черновики|drafts)\s+\d+/i.test(screen) &&
+        (listText.match(/(?:\(без темы\)|\(no subject\))/gi) || []).length >= 2 &&
+        (listText.match(/[\w.+-]+@[\w.-]+\.\w+/g) || []).length >= 2;
+      return (loaded || emptyFolder || textRows) ? 'missing' : 'wait';
+    }
     const link = row.matches('a') ? row : row.querySelector('a[href*="#drafts/"],a[href*="#compose/"]');
     if (link && link.origin !== location.origin) return 'wrong-folder';
     (link || row).click();
     return 'opened';
   }
   if (action === 'editor') return subjects.length === 1 ? 'ready' : 'wait';
-  if (action === 'mailbox') {
-    const open = subjects.length || shown(document,'.ComposePopup,.ComposeReact,.composeReact,[data-testid="compose"],[class*="ComposeWindow"]').length;
-    return !open && button(document,/^(написать( письмо)?|создать письмо|compose|new message)$/i) ? 'idle' : 'busy';
-  }
-  if (action === 'inbox') {
-    if (subjects.length) return 'draft';
+  if (action === 'inbox' || action === 'mailbox') {
+    if (composing()) return action === 'mailbox' ? 'busy' : 'draft';
     const write = button(document, /^(написать( письмо)?|создать письмо|compose|new message)(\s*[(\[].*)?$/i) ||
       only(shown(document, 'a[href="#compose"],a[href="/compose"],a[href$="/#compose"],[data-testid="compose-button"],.mail-ComposeButton'));
+    if (action === 'mailbox') return write ? 'idle' : 'busy';
+    if (write?.closest('a[href]') && write.closest('a[href]').origin !== location.origin) return 'unsafe';
     if (!write) return button(document, /^(войти|log in|sign in)$/i) ? 'login' : 'wait';
     write.click();
     return 'opened';

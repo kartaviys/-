@@ -170,6 +170,32 @@ window.__ag = (function () {
         /^(откликнуться|отправить резюме|перейти на сайт работодателя|продолжить на сайте работодателя|apply)(?: на сайте( работодателя| компании)?| now)?$/i.test(clean(a.innerText || a.title))).map(a=>a.href));
       return urls.size === 1 ? [...urls][0] : '';
     },
+    // Повтор допускается только для перехода к внешней анкете, вне формы отправки.
+    portalButton(id, retry = false) {
+      if (!/^(?:[\w-]+\.)*(?:superjob|geekjob)\.ru$/i.test(location.hostname) ||
+          this.sjStage() !== 'page' || [...document.querySelectorAll('[role=dialog],dialog[open],[aria-modal=true]')].some(vis)) return 'changed';
+      const b = el(id);
+      if (!b || !vis(b) || !b.matches('button,a,[role=button]') ||
+          b.closest('aside,nav,footer,[class*="recommend" i]')) return 'changed';
+      const spinner = '[role=progressbar],[aria-busy=true],[class*="spinner" i],[class*="loader" i],[class*="loading" i],svg animateTransform';
+      if (b.disabled || b.getAttribute('aria-disabled') === 'true' || b.matches(spinner) ||
+          [...b.querySelectorAll(spinner)].some(vis) || (!clean(b.innerText) && b.querySelector('svg'))) return 'busy';
+      const label = clean(b.innerText || b.getAttribute('aria-label') || b.title);
+      if (b.form || b.closest('form') || b.matches('input,[form]') ||
+          !/^(откликнуться( на сайте( работодателя| компании)?)?|перейти на сайт работодателя|заполнить анкету на сайте работодателя)$/i.test(label)) return 'changed';
+      if (b.matches('a[href]') && (b.protocol !== 'https:' || b.username || b.password)) return 'changed';
+      let external = /на сайте? (работодателя|компании)/i.test(label);
+      const notice = /принимает отклики только от тех соискателей,? которые заполнили анкету на (?:е[её]|сво[её]м|их) сайте/i;
+      for (let node=b; !external && node && node!==document.body; node=node.parentElement) {
+        const previous = clean(node.previousElementSibling?.innerText);
+        const message = clean(node.innerText);
+        external = (previous.length <= 350 && notice.test(previous)) || (message.length <= 700 && notice.test(message));
+        if (message.length > 700) break;
+      }
+      if (!external) return 'changed';
+      if (!retry) return 'external';
+      return this.click(id, true);
+    },
     hhState() {
       const has = selector => [...document.querySelectorAll(selector)].some(vis);
       if (has('input[type=password], input[autocomplete="one-time-code"]')) return 'login';

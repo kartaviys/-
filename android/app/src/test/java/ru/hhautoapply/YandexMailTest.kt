@@ -12,6 +12,9 @@ class YandexMailTest {
         val steps = mutableListOf<String>()
         var missing = false
         var saved = "saved"
+        var lostSaves = 0
+        var appearsAfter = 0
+        var sent = "sent"
         var separate: String? = null
         var choice = Choice.SKIP
         var verify = "verified"
@@ -50,12 +53,20 @@ class YandexMailTest {
                 "check", "ready", "editor" -> "ready"
                 "attach" -> "uploading"
                 "saveDraft" -> "autosave"
-                "saved" -> saved
+                "saved" -> {
+                    if (lostSaves > 0) { lostSaves--; missing = true }
+                    saved
+                }
+                "mailbox" -> "idle"
                 "folder" -> folder
-                "openDraft" -> if (missing) "wait" else matching
+                "openDraft" -> when {
+                    appearsAfter > 0 -> { appearsAfter--; "missing" }
+                    missing -> "missing"
+                    else -> matching
+                }
                 "verifyDraft" -> verify
                 "send" -> "clicked"
-                "sent" -> "sent"
+                "sent" -> sent
                 else -> error(action)
             }
         }
@@ -67,10 +78,10 @@ class YandexMailTest {
         }
     }
 
-    @Test fun missingLegacyDraftCanBeRebuiltButNeverSent() {
-        val page = Fake().apply { missing = true; choice = Choice.CREATE }
+    @Test fun missingLegacyDraftIsRebuiltAutomaticallyButNeverSent() {
+        val page = Fake().apply { missing = true }
         assertEquals(Result.DRAFT, page.run(pending = true, send = true))
-        assertTrue(page.allowRecovery)
+        assertEquals(0, page.helpCalls)
         assertEquals(1, page.steps.count { it == "body" })
         assertFalse(page.canSend)
         assertFalse(page.steps.contains("send"))
@@ -86,7 +97,7 @@ class YandexMailTest {
     }
 
     @Test fun ambiguousMatchesAndWrongRecipientsDoNotCauseNewDraft() {
-        for (state in listOf("ambiguous", "occupied", "opened")) {
+        for (state in listOf("ambiguous", "occupied", "opened", "partial")) {
             val page = Fake().apply { matching = state; verify = "wrong-address"; choice = Choice.CREATE }
             assertEquals(Result.UNCONFIRMED, page.run(pending = true))
             assertFalse(page.allowRecovery)
@@ -125,14 +136,64 @@ class YandexMailTest {
         assertEquals(1, page.reserved)
     }
 
+    @Test fun lostNewDraftIsRecreatedAndVerifiedUsingSameReservation() {
+        val page = Fake().apply { lostSaves = 1; saved = "closed" }
+        assertEquals(Result.DRAFT, page.run())
+        assertEquals(1, page.reserved)
+        assertEquals(0, page.helpCalls)
+        assertEquals(2, page.steps.count { it == "body" })
+        assertEquals(2, page.steps.count { it == "attach" })
+        assertEquals("verifyDraft", page.steps.last())
+        assertFalse("send" in page.steps)
+    }
+
+    @Test fun secondFailedSaveStopsRecoveryWithoutPrompts() {
+        val page = Fake().apply { lostSaves = 2 }
+        assertEquals(Result.UNCONFIRMED, page.run())
+        assertEquals(2, page.steps.count { it == "inbox" })
+        assertEquals(0, page.helpCalls)
+        assertFalse("send" in page.steps)
+    }
+
+    @Test fun lateDraftIsFoundBeforeWriting() {
+        val page = Fake().apply { appearsAfter = 17 }
+        assertEquals(Result.DRAFT, page.run(pending = true))
+        assertFalse("inbox" in page.steps)
+        assertEquals(0, page.helpCalls)
+    }
+
+    @Test fun uncertainSendCannotCauseNewLetter() {
+        val page = Fake().apply { sent = "wait"; matching = "missing"; choice = Choice.CREATE }
+        assertEquals(Result.UNCONFIRMED, page.run(send = true))
+        assertEquals(1, page.steps.count { it == "inbox" })
+        assertEquals(1, page.steps.count { it == "send" })
+        assertEquals(0, page.helpCalls)
+    }
+
+    @Test fun missingAfterManualCheckIsRebuiltWithoutSecondPrompt() {
+        val page = Fake().apply { saved = "error"; choice = Choice.CHECK; lostSaves = 1 }
+        assertEquals(Result.UNCONFIRMED, page.run())
+        assertEquals(2, page.steps.count { it == "body" })
+        assertEquals(1, page.helpCalls)
+        assertFalse("send" in page.steps)
+    }
+
+    @Test fun closedComposerWithoutAcknowledgementAlsoChecksFolder() {
+        val page = Fake().apply { saved = "wait"; lostSaves = 1 }
+        assertEquals(Result.DRAFT, page.run())
+        assertEquals(2, page.steps.count { it == "body" })
+        assertEquals(0, page.helpCalls)
+    }
+
     @Test fun unconfirmedDraftDoesNotTerminateMailQueue() {
-        val page = Fake().apply { missing = true }
+        val page = Fake().apply { matching = "wait" }
         val result = page.run(pending = true)
         assertEquals(Result.UNCONFIRMED, result)
         assertFalse(result.stopQueue)
         assertFalse(Result.UNAVAILABLE.stopQueue)
         assertTrue(Result.NO_LOGIN.stopQueue)
         assertFalse(page.steps.contains("address"))
+        page.matching = "opened"
         assertEquals(Result.DRAFT, page.run())
         assertEquals(1, page.steps.count { it == "body" })
     }

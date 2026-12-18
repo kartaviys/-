@@ -52,4 +52,22 @@ class AgentWorkflowsTest {
         }
         assertTrue(progress.repeated(snap,"click",btn,""))
     }
+
+    @Test fun spinnerWaitsAndNavigationCancelsRetry() {
+        val flow = PortalTransition()
+        repeat(9) { assertEquals(PortalTransition.Decision.WAIT, flow.poll("external")) }
+        repeat(20) { assertEquals(PortalTransition.Decision.WAIT, flow.poll("busy")) }
+        repeat(8) { assertEquals(PortalTransition.Decision.WAIT, flow.poll("external")) }
+        assertEquals(PortalTransition.Decision.NEXT, flow.poll("changed"))
+    }
+
+    @Test fun onlyOneRetryOfExternalNavigation() {
+        val flow = PortalTransition()
+        val steps = List(20) { flow.poll("external") }
+        assertEquals(1, steps.count { it == PortalTransition.Decision.RETRY })
+        assertEquals(PortalTransition.Decision.HELP, steps.last())
+        val spinner = PortalTransition()
+        repeat(59) { assertEquals(PortalTransition.Decision.WAIT, spinner.poll("busy")) }
+        assertEquals(PortalTransition.Decision.HELP, spinner.poll("busy"))
+    }
 }
