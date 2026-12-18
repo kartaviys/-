@@ -57,7 +57,8 @@ object Sites {
         // ---------- Россия — площадки ----------
         SiteDef("superjob", "SuperJob", G_RU, "https://www.superjob.ru/auth/login/",
             { q, p -> "https://www.superjob.ru/vacancy/search/?keywords=${e(q)}" + if (p > 0) "&page=${p + 1}" else "" }, true,
-            Regex("superjob\\.ru/vakansii/[^/?#]+-(\\d{6,})\\.html"), false, true),
+            Regex("^https://(?:[a-zA-Z0-9-]+\\.)*superjob\\.ru/vakansii/[^/?#]+-(\\d{6,})\\.html(?:[?#].*)?$"), false, true,
+            note = "Агент продолжит отклик на сайте работодателя. При регистрации дождётся вашего входа и вернётся к анкете."),
         SiteDef("geekjob", "GeekJob", G_RU, "https://geekjob.ru/login",
             { q, p -> "https://geekjob.ru/vacancies?qs=${e(q)}" + if (p > 0) "&page=${p + 1}" else "" }, true,
             Regex("geekjob\\.ru/vacancy/([0-9a-f]{24})"), false, true),

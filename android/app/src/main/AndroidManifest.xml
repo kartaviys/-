@@ -22,6 +22,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".OdsTableActivity" android:label="Вакансии ODS" />
+        <activity android:name=".DailyLogActivity" android:label="Логи за день" />
         <activity android:name=".JournalActivity" android:label="Журнал откликов" />
         <activity android:name=".SettingsActivity" android:label="Настройки" />
         <activity android:name=".SourcesActivity" android:label="Источники вакансий" />

@@ -97,7 +97,9 @@ class RunWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, p
         .setOngoing(true)
         .setOnlyAlertOnce(true)
         .setContentIntent(PendingIntent.getActivity(applicationContext, 5,
-            Intent(applicationContext, AgentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            Intent(applicationContext, AgentActivity::class.java)
+                .putExtra(AgentActivity.EXTRA_TARGET, AgentEngine.target.value.ifBlank { "hh" })
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         .build()
 

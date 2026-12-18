@@ -113,7 +113,7 @@ window.__ag = (function () {
         '[role=option], [role=tab], [role=combobox], summary, a[href], label';
       for (const e of root.querySelectorAll(sel)) {
         const type = (e.type || '').toLowerCase();
-        if (type === 'hidden' || e.disabled || (!readValues && (type === 'password' || e.closest('a[href]')))) continue;
+        if (type === 'hidden' || type === 'password' || e.autocomplete === 'one-time-code' || e.disabled || (!readValues && (type === 'password' || e.closest('a[href]')))) continue;
         // label берём только если её поле скрыто (кастомные радио/чекбоксы)
         if (e.tagName === 'LABEL') {
           const c = e.control || e.querySelector('input');
@@ -139,9 +139,55 @@ window.__ag = (function () {
       }
       const elements = controls.slice(0, 110).concat(links.slice(0, 150 - Math.min(110, controls.length)));
       const text = clean(root === document ? (document.body ? document.body.innerText : '') : root.innerText).slice(0, 2500);
-      return JSON.stringify({ url: location.href, title: document.title, text, elements });
+      return JSON.stringify({ url: location.href, title: document.title, text, elements, scroll: Math.round(window.scrollY) });
     },
-    click(id) { const e = el(id); if (!e) return 'missing'; e.scrollIntoView({ block: 'center' }); e.click(); return 'ok'; },
+    // Одноразовые коды, пароли и формы регистрации остаются в руках пользователя.
+    sjStage() {
+      if (location.protocol !== 'https:') return 'unsafe';
+      const modal = [...document.querySelectorAll('[role=dialog], dialog[open], [aria-modal=true]')].find(vis);
+      const root = modal || document.querySelector('main') || document.body;
+      if (!root) return 'wait';
+      const visible = sel => [...root.querySelectorAll(sel)].filter(vis);
+      const heading = visible('h1,h2,legend,[role=heading]').map(el=>clean(el.innerText)).join(' ');
+      const gate = /(?:войти|вход(?:\s|$)|авторизаци|зарегистрир|регистраци|создайте? (аккаунт|профиль)|введите код|sign in|sign up|register|create (an? )?account|log in|verification code|подтвердите номер|код из смс)/i;
+      const authField = [...document.querySelectorAll('input[type=password],input[autocomplete="one-time-code"],input[autocomplete="current-password"],input[autocomplete="new-password"]')].some(vis);
+      const authPath = /\/(login|sign-?in|sign-?up|register|registration|auth|account\/login)(?:[/?#]|$)/i.test(location.pathname);
+      if (authField || authPath || gate.test(heading) && (modal || visible('input,form,button').length) ||
+          /(?:для отклика|чтобы откликнуться|для продолжения).{0,50}(?:войдите|зарегистрируйтесь)/i.test(clean(root.innerText).slice(0,2000))) return 'auth';
+      const receipt = /(?:^|[.!]\s*)(?:ваш[ае]?\s+)?(?:вы (?:уже )?откликнулись|отклик (?:успешно )?отправлен|резюме (?:успешно )?(?:доставлено|отправлено)|отклик принят|заявка (?:отправлена|принята)|спасибо за (?:ваш )?отклик|thank you for applying|application (?:was |has been )?(?:successfully )?(?:received|submitted|sent)|already applied)(?:[.! ,]|$)/i;
+      const messages = [...document.querySelectorAll('[role=status],[role=alert],h1,h2,[data-qa*="response"],[class*="success" i],button')];
+      if (messages.some(e=> vis(e) && !e.closest('aside,footer,nav,[class*="recommend" i]') && receipt.test(clean(e.innerText))) ||
+          (clean(root.innerText).length<400 && receipt.test(clean(root.innerText)))) return 'sent';
+      if (visible('form textarea,input[type=file],[role=dialog] input,input[name*=resume i],input[type=email]').length) return 'form';
+      return 'page';
+    },
+    sjExternal() {
+      if (!/(^|\.)superjob\.ru$/i.test(location.hostname) || this.sjStage() !== 'page') return '';
+      const root = [...document.querySelectorAll('[role=dialog],dialog[open]')].find(vis) || document.querySelector('main') || document;
+      const urls = new Set([...root.querySelectorAll('a[href]')].filter(a => vis(a) &&
+        !a.closest('nav,aside,footer,[class*="recommend" i]') && a.protocol === 'https:' && !a.username && !a.password &&
+        !/(^|\.)superjob\.ru$/i.test(a.hostname) &&
+        /^(откликнуться|отправить резюме|перейти на сайт работодателя|продолжить на сайте работодателя|apply)(?: на сайте( работодателя| компании)?| now)?$/i.test(clean(a.innerText || a.title))).map(a=>a.href));
+      return urls.size === 1 ? [...urls][0] : '';
+    },
+    hhState() {
+      const has = selector => [...document.querySelectorAll(selector)].some(vis);
+      if (has('input[type=password], input[autocomplete="one-time-code"]')) return 'login';
+      if (has('[aria-invalid=true],[data-qa*="error"],[role=alert]')) return 'validation';
+      if (has('[data-qa="relocation-warning-confirm"]')) return 'relocation';
+      if (has('[data-qa="vacancy-response-submit-popup"]:disabled')) return 'disabled';
+      if (has('[data-qa="vacancy-response-popup-form-letter-input"]')) return 'letter';
+      if (location.pathname.includes('vacancy_response')) return 'questionnaire';
+      if (has('[role=dialog]')) return 'dialog';
+      return 'page';
+    },
+    click(id, sameTab = false) { const e = el(id); if (!e) return 'missing';
+      if (sameTab) {
+        const a = e.closest('a[href]');
+        if (a && a.protocol !== 'https:') return 'unsafe';
+        if (a) a.target = '_self';
+      }
+      e.scrollIntoView({ block: 'center' }); e.click(); return 'ok'; },
     type(id, text) { const e = el(id); if (!e) return 'missing'; e.scrollIntoView({ block: 'center' }); setValue(e, text); return 'ok'; },
     select(id, option) {
       const e = el(id); if (!e) return 'missing';
@@ -158,6 +204,7 @@ window.__ag = (function () {
       // всплывающее окно капчи (hh — нижняя шторка) часто в конце страницы — смотрим начало и конец текста
       const body = full.length > 8000 ? full.slice(0, 4000) + ' ' + full.slice(-4000) : full;
       const title = (document.title || '').toLowerCase();
+      if (/^captcha$|^капча$/i.test(title.trim())) return 'human';
       if (/checking your browser|проверка браузера|just a moment\.\.\.|checking if the site connection is secure/.test(title + ' ' + body.slice(0, 300))) return 'auto';
       const captchaEl = document.querySelector('.g-recaptcha, .h-captcha, .smart-captcha, [class*="captcha" i], [id*="captcha" i], input[name*="captcha" i], .cf-turnstile');
       const captchaFrame = /recaptcha|hcaptcha|smartcaptcha|captcha|turnstile|challenges\.cloudflare/.test(frames);
@@ -251,6 +298,19 @@ window.__ag = (function () {
           else if (/(^|\.)linkedin\.com$/i.test(a.hostname) && a.pathname.startsWith('/in/')) li.push(a.origin + contactPath(a));
           else if (!/(^|\.)ods\.ai$/i.test(a.hostname)) apply.push(h);
         }
+      }
+      // Сайт бывает обычным текстом без тега <a>. Разбираем только блок «Контакты».
+      const plain = content.cloneNode(true);
+      plain.querySelectorAll('a,script,style,[hidden]').forEach(a => a.replaceWith(' '));
+      plain.querySelectorAll('br,p,div,li').forEach(el => el.prepend(' '));
+      const urls = (plain.textContent || '').match(/(?:https?:\/\/|www\.)[^\s<>"«»]+/gi) || [];
+      for (const value of urls) {
+        try {
+          const u = new URL(value.replace(/[.,;:!?)]*$/, '').replace(/^www\./i, 'https://www.'));
+          if (u.username || u.password || /(^|\.)ods\.ai$/i.test(u.hostname) || telegramHost.test(u.hostname)) continue;
+          if (/(^|\.)linkedin\.com$/i.test(u.hostname) && u.pathname.startsWith('/in/')) li.push(u.origin + contactPath(u));
+          else apply.push(u.href);
+        } catch (_) {}
       }
       const withoutEmails = text.replace(emailPattern, '');
       const telegramMention = /(?:^|[\s(,:"«])@([a-z0-9_]{5,32})\b/gi;

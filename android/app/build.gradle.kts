@@ -11,8 +11,8 @@ android {
         applicationId = "ru.hhautoapply"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
         if (providers.gradleProperty("economyStandalone").orNull == "true") {
             applicationIdSuffix = ".economy"
             versionNameSuffix = "-economy"

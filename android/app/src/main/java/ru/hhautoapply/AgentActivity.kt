@@ -263,6 +263,7 @@ class AgentActivity : ComponentActivity() {
         confirmDialog?.dismiss(); confirmDialog = null
         mailTools.removeAllViews()
         mailTools.visibility = View.GONE
+        applyCollapse()
         doneBtn.text = "Готово"
         skipBtn.text = "Пропустить"
         when (p) {
@@ -270,23 +271,33 @@ class AgentActivity : ComponentActivity() {
             is AgentEngine.Prompt.Human -> {
                 collapseQueries()
                 // коротко: что сделать — первой строкой; подробности — по нажатию (▾)
-                promptView.text = "✋ Нужна помощь — сделайте это в окне ниже и нажмите «Готово» (или «Пропустить»). ▾ подробнее\n${p.reason}"
+                promptView.text = "✋ ${p.reason}\nНажмите «Готово» для продолжения или «Пропустить»."
                 doneBtn.isEnabled = true; skipBtn.isEnabled = true
             }
             is AgentEngine.Prompt.Mail -> {
                 collapseQueries()
-                promptView.text = "${p.reason}. Сохраните черновик для ${p.address}. Кнопки ниже копируют поля."
+                promptView.maxLines = 5
                 mailTools.visibility = View.VISIBLE
+                doneBtn.isEnabled = true
+                skipBtn.isEnabled = true
+                doneBtn.text = "Проверить"
+                if (p.recover) {
+                    promptView.text = "Нет подтверждения для ${p.address}. Если письма нет в черновиках и отправленных, создайте его заново. Если есть, откройте черновик и нажмите «Проверить»."
+                    mailTools.addView(button("Создать черновик без отправки") {
+                        if (AgentEngine.prompt.value === p) {
+                            p.create = true
+                            AgentEngine.answer(true)
+                        }
+                    })
+                    return
+                }
+                promptView.text = "${p.reason}. Для ${p.address} · ${p.subject}. Кнопки ниже копируют поля."
                 fun copy(label: String, value: String) = button(label) {
                     getSystemService(android.content.ClipboardManager::class.java)
                         .setPrimaryClip(android.content.ClipData.newPlainText(label, value))
                     Toast.makeText(this, "Скопировано", Toast.LENGTH_SHORT).show()
                 }
                 mailTools.addView(row(copy("Адрес", p.address), copy("Тема", p.subject), copy("Текст", p.body)))
-                doneBtn.text = "Проверить"
-                skipBtn.text = "Не уверен"
-                doneBtn.isEnabled = true
-                skipBtn.isEnabled = true
             }
             is AgentEngine.Prompt.Confirm -> {
                 promptView.text = "❓ ${p.question}"

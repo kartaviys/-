@@ -43,6 +43,7 @@ class Runner(private val ctx: Context, private val dryRun: Boolean, private val 
         // 1. Поиск на hh
         val found = LinkedHashMap<String, Pair<String, String>>() // id -> (name, url)
         val hhOn = hhEnabled
+        if (hhEnabled) DailyLog.event(ctx, "hh API", "Поиск, пробный режим $dryRun")
         if (!hhSourceOn) log("hh.ru выключен в «Источниках».")
         for (q in if (hhOn) Prefs.list(ctx, "queries", Regex("\n")) else emptyList()) {
             for (page in 0 until 3) {
@@ -148,6 +149,7 @@ class Runner(private val ctx: Context, private val dryRun: Boolean, private val 
                 status = "needs_browser"
                 queued++
             }
+            DailyLog.event(ctx, "hh API", "Вакансия ${id.filter(Char::isDigit).take(15)} · $channel · $status")
             log("  → $status")
             db.record(id, title, employer, url, formUrl, lang, status, channel, letter, error)
             if (status == "applied") {

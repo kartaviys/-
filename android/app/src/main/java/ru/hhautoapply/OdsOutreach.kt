@@ -232,12 +232,16 @@ object OdsOutreach {
             val mail = YandexMail(ctx, browser, status)
             browser.desktopMode(true)
             try {
-                for (task in forEmail.sortedBy { it.verifyOnly }) {
+                for (task in forEmail.sortedByDescending { it.verifyOnly }) {
                     coroutineContext.ensureActive()
                     if (atLimit() || db.odsDoneToday("email") >= mailCap) break
-                    val recipient = task.group.recipients.firstOrNull { it.email.isNotEmpty() && needsCheck(it.vacancy) }
-                        ?: task.group.recipients.first { it.email.isNotEmpty() }
-                    val address = recipient.email.first()
+                    // У связанной вакансии могут быть другие адреса. Восстанавливаем только
+                    // адрес, зарезервированный в исходной попытке, даже если порядок карточек изменился.
+                    val candidates = task.group.recipients.sortedByDescending { needsCheck(it.vacancy) }
+                    val (recipient, address) = candidates.firstNotNullOfOrNull { recipient ->
+                        recipient.email.firstOrNull { !task.verifyOnly || history["email:$it"] == task.pending }
+                            ?.let { recipient to it }
+                    } ?: continue
                     val v = recipient.vacancy
                     if (!task.verifyOnly && !confirm("$action $address по вакансии «${v.title}»?")) continue
                     Timing.begin(ctx, "ods_tg")
@@ -256,29 +260,30 @@ object OdsOutreach {
                         }
                         YandexMail.Result.UNCONFIRMED -> {
                             unconfirmed(task)
-                            "сохранение или отправка не подтверждены"
-                        }
-                        YandexMail.Result.UNAVAILABLE -> {
-                            db.releaseOds(task.claim)
                             mailIssue = mail.issue
-                            db.markOds(v.vacancyId, "контакты: $mailIssue")
+                            mailIssue
+                        }
+                        YandexMail.Result.UNAVAILABLE, YandexMail.Result.NO_LOGIN -> {
+                            mailIssue = mail.issue
+                            if (!task.verifyOnly) db.markOds(v.vacancyId, "контакты: $mailIssue")
                             mailIssue
                         }
                         YandexMail.Result.ALREADY -> "уже обработано"
                     }
+                    DailyLog.event(ctx, "ODS", "Почта · $result · ${mail.issue}")
                     Timing.end(ctx, result in listOf(YandexMail.Result.SENT, YandexMail.Result.DRAFT, YandexMail.Result.DRAFT_TEXT))
                     RunLog.add(ctx, "• [ODS → почта] $address — ${v.title}: $report")
-                    if (result == YandexMail.Result.UNAVAILABLE || (!task.verifyOnly && result == YandexMail.Result.UNCONFIRMED)) break
+                    if (result.stopQueue) break
                 }
             } finally {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { browser.desktopMode(false) }
             }
         }
         val summary = buildString {
+            if (mailIssue.isNotBlank()) append("$mailIssue. ")
             append("ODS: выполнено ${done()}. Черновики Telegram — $tgDrafts, Яндекс Почта — $mailDrafts. Отправлено — $sent.")
-            if (mailIssue.isNotBlank()) append(" $mailIssue")
             if (missingPdf > 0) append(" Проверьте PDF в письмах: $missingPdf.")
-            if (unknown + unresolved > 0) append(" Не подтверждено: ${unknown + unresolved}. Повтор заблокирован.")
+            if (unknown + unresolved > 0) append(" Не подтверждено: ${unknown + unresolved}. Повторная отправка заблокирована.")
         }
         RunLog.add(ctx, summary)
         status(summary)

@@ -127,6 +127,7 @@ object Ods {
         val myLinkedIn = handle(Prefs.get(ctx, "linkedin"), linkedInPrefix)
         val fresh = mutableListOf<Application>()
         var unavailable = 0
+        var sites = 0
         for ((i, job) in todo.withIndex()) {
             val (url, title) = job
             progress("ODS: ищу контакты ${i + 1}/${todo.size} — $title")
@@ -150,6 +151,7 @@ object Ods {
             val phones = arr("phones").filterNot { phoneKey(it) == myPhone }.distinctBy(::phoneKey)
             val li = arr("linkedin").filterNot { handle(it, linkedInPrefix) == myLinkedIn }
             val apply = arr("apply")
+            if (apply.isNotEmpty()) sites++
             val lines = buildList {
                 if (tgs.isNotEmpty()) add("Telegram: " + tgs.joinToString(", ") { "@" + handle(it, telegramPrefix) })
                 if (emails.isNotEmpty()) add("Email: " + emails.joinToString(", "))
@@ -169,8 +171,8 @@ object Ods {
             else db.updateDetails(id, letter, primary, note)
             if (tgs.isNotEmpty() || emails.isNotEmpty()) fresh.add(item)
         }
-        // Неподтверждённые попытки по активным вакансиям доступны только для чтения.
+        // Для старых попыток разрешена проверка и ручное восстановление черновика без отправки.
         val pending = jobs.keys.flatMap { saved[it].orEmpty() }.filter { it.status == "saved" && OdsOutreach.needsCheck(it) }
-        Scan(fresh + pending, "ODS: в ленте ${jobs.size}, отобрано ${todo.size}, с Telegram или почтой ${fresh.size}, не удалось прочитать $unavailable.")
+        Scan(fresh + pending, "ODS: в ленте ${jobs.size}, отобрано ${todo.size}, с Telegram или почтой ${fresh.size}, с сайтом $sites, не удалось прочитать $unavailable.")
     }
 }

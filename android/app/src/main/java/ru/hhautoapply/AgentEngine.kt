@@ -31,7 +31,11 @@ object AgentEngine {
     sealed class Prompt {
         data class Human(val reason: String) : Prompt()
         data class Confirm(val question: String, val positive: String = "Отправить") : Prompt()
-        data class Mail(val address: String, val subject: String, val body: String, val reason: String) : Prompt()
+        data class Mail(
+            val address: String, val subject: String, val body: String, val reason: String, val recover: Boolean,
+        ) : Prompt() {
+            var create = false
+        }
     }
 
     val status = MutableStateFlow("Агент не запущен")
@@ -133,6 +137,7 @@ object AgentEngine {
         // статистика: сколько раз агент просил помощи (капча, вход, подтверждение…) — по ресурсу
         val fallback = when (target.value) { "hh" -> "hh_site"; "habr" -> "habr_agent"; "linkedin" -> "linkedin_agent"; "single" -> "single"; else -> target.value }
         Timing.addHelp(ctx, fallback, Timing.helpKind(text, p is Prompt.Confirm))
+        if (target.value == "hh") DailyLog.event(ctx,"hh", if (p is Prompt.Confirm) "Ожидание подтверждения" else "Ожидание помощи до 15 мин")
         RunWorker.attention(ctx, text)
         RunLog.add(ctx, "  ✋ $text")
         try {
@@ -142,6 +147,7 @@ object AgentEngine {
             }
         } finally {
             // и при отмене (например, капча исчезла сама) убираем вопрос и уведомление
+            if (target.value == "hh") DailyLog.event(ctx,"hh", if (d.isCompleted) "Ответ пользователя получен" else "Тайм-аут или отмена ожидания")
             if (answer === d) { prompt.value = null; answer = null }
             RunWorker.clearAttention(ctx)
         }
@@ -183,6 +189,7 @@ object AgentEngine {
         val lo = if (linkedin) maxOf(30, Prefs.int(ctx, "linkedin_delay_min")) else maxOf(15, Prefs.int(ctx, "delay_min"))
         val hi = maxOf(lo, Prefs.int(ctx, if (linkedin) "linkedin_delay_max" else "delay_max"))
         val sec = (lo..hi).random()
+        if (target.value == "hh") DailyLog.event(ctx, "hh", "Плановая пауза $sec с")
         status.value = "Пауза $sec с, чтобы не выглядеть как бот…"
         delay(sec * 1000L)
     }
@@ -199,6 +206,8 @@ object AgentEngine {
             return msg
         }
         this.target.value = if (single) "single" else target
+        val logKey = this.target.value.takeIf { it.matches(Regex("[a-z_]{1,32}")) } ?: "agent"
+        DailyLog.event(ctx, logKey, "Старт агента")
         try {
             val llm by lazy { Llm(ctx) { RunLog.add(ctx, it) } }
             val w = ensureWeb(ctx)
@@ -215,11 +224,19 @@ object AgentEngine {
                 else -> runSession(ctx, a, llm)
             }
         } catch (e: StopSessionException) {
+            DailyLog.event(ctx, logKey, "Остановка модели · ${e.javaClass.simpleName}")
             status.value = "⛔ ${e.message}"
             RunLog.add(ctx, "⛔ ${e.message}")
             RunWorker.notify(ctx, "Агент остановлен", e.message.orEmpty())
             return e.message.orEmpty()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            DailyLog.event(ctx, logKey, "Фоновая задача отменена")
+            throw e
+        } catch (e: Exception) {
+            DailyLog.event(ctx, logKey, "Ошибка · ${e.javaClass.simpleName}")
+            throw e
         } finally {
+            DailyLog.event(ctx, logKey, "Конец сеанса")
             Timing.end(ctx, applied = false) // последняя вакансия, если сессию прервали
             agent = null
             this.target.value = ""
@@ -231,14 +248,19 @@ object AgentEngine {
     private suspend fun runSingle(ctx: Context, a: BrowserAgent, llm: Llm, source: String): String {
         status.value = "Читаю вакансию и пишу письмо…"
         Timing.begin(ctx, source.ifBlank { "single" })
+        val initial = a.currentUrl()
+        if (source == "superjob" && !a.employerLogin(initial, restore = true)) return "SuperJob · вход не завершён"
         val title = withContext(Dispatchers.Main) { web?.title.orEmpty() }
         val text = a.call("window.__ag.bodyText()")
         val lang = Text.detectLanguage("$title $text").also { resumeLang = it }
         val letter = letterFor(ctx, llm, title, "", text, lang)
-        val outcome = a.runGoal(AgentGoal(title, "", letter, lang), needConfirm(ctx, source))
-        val url = a.currentUrl()
+        val goal = AgentGoal(title, "", letter, lang)
+        val outcome = if (source == "superjob") a.superJobApply(goal, needConfirm(ctx, source), initial)
+            else a.runGoal(goal, needConfirm(ctx, source))
+        val url = if (source == "superjob") initial.substringBefore('?').substringBefore('#') else a.currentUrl()
         val st = statusOf(outcome)
-        Db(ctx).record("$source:${url.hashCode()}", title, "", url, url, lang, st, source, letter)
+        val id = if (source == "superjob") Sites.byKey("superjob")?.link?.find(url)?.groupValues?.get(1) else null
+        Db(ctx).use { it.record("$source:${id ?: url.hashCode()}", title, "", url, url, lang, st, source, letter) }
         val msg = "Готово: ${Db.STATUS_RU[st]} — $title (${Timing.dur(Timing.end(ctx, st == "applied"))})"
         status.value = "$msg. Можно открыть следующую вакансию и снова нажать «Старт»."
         return msg
@@ -292,6 +314,10 @@ object AgentEngine {
                     Timing.begin(ctx, def.key)
                     status.value = "${def.name}: «${v.title.ifBlank { "вакансия" }}» (откликов $done из $limit)"
                     if (!a.open(v.url)) { db.record(id, v.title, "", v.url, v.url, "", "manual", def.key, error = "не открылась"); continue }
+                    if (def.key == "superjob" && !a.employerLogin(v.url, restore = true)) {
+                        db.record(id, v.title, "", v.url, v.url, "", "manual", def.key, error = "Требуется вход или регистрация")
+                        continue
+                    }
                     val job = a.siteJob(def, v)
                     if (job == null) {
                         RunLog.add(ctx, "${def.name}: не удалось подтвердить карточку «${v.title}». Проверьте вход на сайт.")
@@ -299,7 +325,7 @@ object AgentEngine {
                         continue
                     }
                     val (title, company, desc) = job
-                    if (a.pageApplied()) { db.markAppliedElsewhere(id, title, v.url, def.key); continue }
+                    if (if (def.key == "superjob") a.call("window.__ag.sjStage()") == "sent" else a.pageApplied()) { db.markAppliedElsewhere(id, title, v.url, def.key); continue }
                     if (!Text.titleOk(title, if (!def.strict && v.title.isBlank()) emptyList() else include, exclude)) {
                         db.record(id, title, company, v.url, v.url, "", "skipped", def.key, error = "не подходит по названию"); continue
                     }
@@ -314,11 +340,13 @@ object AgentEngine {
                         RunLog.add(ctx, "  ! письмо не сгенерировано: ${e.message}"); continue
                     }
                     if (def.strict && !def.accepts(a.currentUrl(), v.id)) continue
-                    val outcome = a.runGoal(AgentGoal(title, company, letter, lang, def.english), needConfirm(ctx, def.key))
+                    val goal = AgentGoal(title, company, letter, lang, def.english)
+                    val outcome = if (def.key == "superjob") a.superJobApply(goal, needConfirm(ctx, def.key), v.url)
+                        else a.runGoal(goal, needConfirm(ctx, def.key))
                     val uncertain = def.strict && statusOf(outcome) == "applied" && !a.pageApplied()
                     val st = if (uncertain) "manual" else statusOf(outcome)
                     db.record(id, title, company, v.url, v.url, lang, st, def.key, letter,
-                        if (uncertain) "Нет подтверждения отправки. Проверьте отклик на сайте." else "")
+                        if (uncertain || (def.key == "superjob" && st == "manual")) "Нет подтверждения отправки. Проверьте отклик на сайте." else "")
                     val ms = Timing.end(ctx, st == "applied")
                     RunLog.add(ctx, "• [${def.name}] [$lang] $title → ${Db.STATUS_RU[st]} (${Timing.dur(ms)})")
                     if (uncertain) {
@@ -591,7 +619,9 @@ object AgentEngine {
         // 1. hh.ru через сайт: рекомендации по резюме и запросы по кругу, по hh_batch (30) вакансий на каждый.
         val hh = Sources.byKey("hh")
         if (hh != null && Sources.isOn(ctx, hh) && !HhMode.useApi(ctx)) {
+            DailyLog.event(ctx, "hh", "Проверяю вход · за запуск $limit, за сутки $dailyCap")
             if (a.ensureHhLogin()) {
+                DailyLog.event(ctx, "hh", "Вход пройден, начинаю поиск")
                 val include = Prefs.list(ctx, "title_include")
                 val exclude = Prefs.list(ctx, "title_exclude")
 
@@ -603,28 +633,38 @@ object AgentEngine {
                     Timing.begin(ctx, "hh_site")
                     status.value = "hh: «${v.title}» (откликов $done из $limit)"
                     val url = "https://hh.ru/vacancy/${v.id}"
+                    val logId = "hh #${v.id}"
                     val vacancy = a.hhOpen(v.id)
                     if (vacancy == null) {
+                        DailyLog.event(ctx, logId, "Не удалось прочитать карточку")
                         db.record(v.id, v.title, "", url, "", "", "failed", "hh_site", error = "Не удалось открыть карточку вакансии")
                         Timing.end(ctx, false)
                         return
                     }
                     val (employer, desc, archived) = vacancy
-                    if (archived) { db.record(v.id, v.title, employer, url, "", "", "skipped", "hh_site", error = "Вакансия в архиве"); return }
-                    if (a.hhApplied()) { db.markAppliedElsewhere(v.id, v.title, url, "hh_site"); return } // отклик уже есть — письмо не пишем
+                    if (archived) { DailyLog.event(ctx, logId, "Архив"); db.record(v.id, v.title, employer, url, "", "", "skipped", "hh_site", error = "Вакансия в архиве"); return }
+                    if (a.hhApplied()) { DailyLog.event(ctx, logId, "Уже откликались"); db.markAppliedElsewhere(v.id, v.title, url, "hh_site"); return } // отклик уже есть — письмо не пишем
                     if (Text.isCvHeavy(desc)) { db.record(v.id, v.title, employer, url, "", "", "skipped", "hh_site", error = "computer vision"); return }
-                    if (!fits(ctx, llm, db, v.id, v.title, employer, url, desc, "hh_site")) return
+                    DailyLog.event(ctx, logId, "Проверка соответствия")
+                    if (!fits(ctx, llm, db, v.id, v.title, employer, url, desc, "hh_site")) {
+                        DailyLog.event(ctx, logId, "Не подходит")
+                        return
+                    }
+                    DailyLog.event(ctx, logId, "Подготовка письма")
                     val lang = Text.detectLanguage("${v.title} $desc").also { resumeLang = it }
                     status.value = "hh: пишу письмо — «${v.title}»"
                     val letter = try { letterFor(ctx, llm, v.title, employer, desc, lang) } catch (e: StopSessionException) { throw e } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                        DailyLog.event(ctx, logId, "Ошибка подготовки письма · ${e.javaClass.simpleName}")
                         val reason = "Письмо не подготовлено: ${e.message.orEmpty()}"
                         db.record(v.id, v.title, employer, url, "", lang, "failed", "hh_site", error = reason)
                         RunLog.add(ctx, "  ! $reason")
                         Timing.end(ctx, false)
                         return
                     }
+                    DailyLog.event(ctx, logId, "Письмо подготовлено")
                     val outcome = a.hhApply(AgentGoal(v.title, employer, letter, lang), needConfirm(ctx, "hh"))
                     val st = statusOf(outcome)
+                    DailyLog.event(ctx, logId, "Результат $st")
                     val note = when (outcome) {
                         Outcome.FAILED -> "Агент не завершил отклик"
                         Outcome.SKIPPED -> "Отклик пропущен при заполнении формы"
@@ -641,15 +681,23 @@ object AgentEngine {
                     var page = 0; var finished = false
                     val buf = ArrayDeque<BrowserAgent.HhVacancy>(); val pageSeen = mutableSetOf<String>()
                 }
+                var searchIndex = 0
+                fun streamsLabel(label: String) = if (label == "рекомендации") "Рекомендации" else "Запрос №$searchIndex"
                 var aborted = false // капча без ответа — останавливаем hh целиком
                 suspend fun refill(s: Stream) {
+                    var emptyPages = 0
                     while (s.buf.isEmpty() && !s.finished && !aborted) {
                         coroutineContext.ensureActive()
                         if (s.page >= maxPages) { s.finished = true; break }
+                        val stream = streamsLabel(s.label)
+                        DailyLog.event(ctx, "hh", "$stream · открываю страницу ${s.page+1}")
                         val list = s.fetch(s.page)
-                        if (list == null) { aborted = true; break }
+                        if (list == null) { DailyLog.event(ctx, "hh", "Прервана загрузка выдачи"); aborted = true; break }
                         // пусто или сайт повторяет последнюю страницу — поток закончился
-                        if (list.isEmpty() || list.count { s.pageSeen.add(it.id) } == 0) { s.finished = true; break }
+                        if (list.isEmpty() || list.count { s.pageSeen.add(it.id) } == 0) {
+                            DailyLog.event(ctx,"hh", if (list.isEmpty()) "Нет карточек в выдаче" else "Повтор страницы выдачи")
+                            s.finished = true; break
+                        }
                         // Отмечены в выдаче как «Вы откликнулись» — не открываем, просто запоминаем
                         list.filter { it.applied }.forEach { db.markAppliedElsewhere(it.id, it.title, "https://hh.ru/vacancy/${it.id}", "hh_site") }
                         val fresh = list.filter {
@@ -657,8 +705,13 @@ object AgentEngine {
                         }
                         Timing.listing(ctx, "hh_site", list.filter { !it.applied && !db.seen(it.id) }.map { it.id to (it in fresh) })
                         RunLog.add(ctx, "hh ${s.label}, стр. ${s.page + 1}: вакансий ${list.size}, новых подходящих ${fresh.size}")
+                        DailyLog.event(ctx,"hh", "$stream · всего ${list.size}, новых ${fresh.size}, уже откликались ${list.count { it.applied }}")
                         s.buf.addAll(fresh)
                         s.page++
+                        if (fresh.isEmpty() && ++emptyPages >= 3) {
+                            DailyLog.event(ctx, "hh", "$stream · 3 страницы без новых вакансий, вернусь в следующем круге")
+                            break
+                        }
                     }
                 }
 
@@ -667,7 +720,9 @@ object AgentEngine {
                 val streams = Prefs.list(ctx, "hh_resume_hashes").map { hash -> Stream("рекомендации", true) { p -> a.hhRecommendedPage(hash, p) } } +
                     Prefs.list(ctx, "queries", Regex("\n")).map { q -> Stream("«$q»", false) { p -> a.hhSearchPage(q, p) } } // hh уже нашёл запрос в названии
                 rounds@ while (!aborted && streams.any { !it.finished || it.buf.isNotEmpty() }) {
+                    searchIndex = 0
                     for (s in streams) {
+                        if (!s.useInclude) searchIndex++
                         var n = 0
                         while (n < batch) {
                             coroutineContext.ensureActive()
@@ -681,7 +736,10 @@ object AgentEngine {
                         if (n > 0) RunLog.add(ctx, "hh ${s.label}: просмотрено $n — переключаюсь на следующий запрос")
                     }
                 }
-            } else RunLog.add(ctx, "hh: вход не выполнен — пропускаю")
+            } else {
+                DailyLog.event(ctx, "hh", "Вход не пройден")
+                RunLog.add(ctx, "hh: вход не выполнен — пропускаю")
+            }
         }
 
         // 2. Очередь «Анкеты» (Хабр, GetMatch, Telegram, удалёнка…). Hacker News — письмом на email, это вручную.
@@ -706,6 +764,8 @@ object AgentEngine {
             if (st == "applied") { done++; pause(ctx) }
         }
 
+        DailyLog.event(ctx, "hh", "Выполнено за запуск $done · за день ${db.appliedToday()} из $dailyCap")
+        db.close()
         val summary = "Агент закончил: откликов $done."
         RunLog.add(ctx, summary)
         status.value = "$summary Подробности — в «Журнале»."

@@ -214,7 +214,7 @@ fun Context.showApplicationDetails(entry: Application) {
     dialog.show()
 }
 
-private fun Context.openJournalLink(url: String) {
+fun Context.openJournalLink(url: String) {
     try {
         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     } catch (_: android.content.ActivityNotFoundException) {

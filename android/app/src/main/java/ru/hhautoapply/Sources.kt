@@ -274,7 +274,7 @@ object Sources {
             "Открытого API нет." + ASSIST_HOWTO, { q -> "https://geekjob.ru/vacancies?qs=${enc(q)}" }),
         Source("superjob", "SuperJob", Kind.ASSISTED, "Россия", true,
             "У SuperJob есть API только для зарегистрированных партнёров, поэтому — через встроенный браузер. " +
-                "Войдите в аккаунт SuperJob при первом открытии." + ASSIST_HOWTO,
+                "Агент продолжает отклик на сайте работодателя. При запросе входа или регистрации выполните их в браузере приложения и нажмите «Готово»." + ASSIST_HOWTO,
             { q -> "https://www.superjob.ru/vacancy/search/?keywords=${enc(q)}" }),
         Source("rabota", "Работа.ру", Kind.ASSISTED, "Россия", true,
             "Открытого API для соискателей нет. Войдите в аккаунт при первом открытии." + ASSIST_HOWTO,

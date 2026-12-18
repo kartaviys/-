@@ -78,8 +78,10 @@ const agent = asset('agent.js'), mail = asset('yandex-mail.js');
     await p.evaluate(f=>document.querySelector('button').onclick=()=>{ document.body.innerHTML=f },form);
     assert.equal(await step('inbox'),'opened');
     assert.equal(await step('inbox'),'draft');
-    assert.equal(await step('fill'),'filled');
-    assert.equal(await step('fill'),'draft');
+    assert.equal(await step('address'),'entered');
+    assert.equal(await step('subject'),'entered');
+    assert.equal(await step('body'),'filled');
+    assert.equal(await step('address'),'draft');
     assert.equal(await step('check'),'ready');
     assert.equal(await step('ready'),'wait');
     await p.evaluate(()=>document.querySelector('.Attachments').innerText='CV EN.pdf резюме RU.pdf');
@@ -116,6 +118,83 @@ const agent = asset('agent.js'), mail = asset('yandex-mail.js');
     assert.equal(await step('verifyDraft'),'verified');
     await p.evaluate(()=>document.querySelector('.composeWysiwyg').innerText='Different message');
     assert.equal(await step('verifyDraft'),'wait');
-    console.log('ODS, Telegram and Yandex Mail local checks passed');
+    // Поэтапный ввод. На потере фокуса адрес превращается в плашку, DOM формы меняется.
+    const popup = '<div class="ComposePopup"><header><div class="composeYabbles"><div contenteditable="true" aria-label="Кому"></div></div><textarea placeholder="Тема письма"></textarea></header>'+
+      '<div class="ComposeEditor"><div contenteditable="true"><div data-signature="true">Подпись</div></div></div>'+
+      '<button title="Сохранить и закрыть (Esc)">✕</button><button>Отправить</button></div>';
+    await open('about:blank','');
+    await open('https://mail.yandex.ru/#inbox','<a href="#drafts">Черновики</a>');
+    assert.equal(await step('folder'),'navigating');
+    assert.equal(await step('folder'),'folder');
+    await p.evaluate(html=>{
+      document.body.innerHTML=html;
+      document.querySelector('[aria-label="Кому"]').onblur = event => {
+        const addr = event.target.innerText.trim();
+        document.querySelector('.composeYabbles').innerHTML = '<span class="Yabble" data-email="'+addr+'">HR</span>';
+        document.querySelector('textarea').replaceWith(document.querySelector('textarea').cloneNode());
+      };
+      document.querySelector('button[title]').onclick=()=>{
+        localStorage.mockDraft=JSON.stringify({address:document.querySelector('.Yabble').dataset.email,
+          subject:document.querySelector('textarea').value, html:document.querySelector('.ComposeEditor div').innerHTML});
+        document.body.innerHTML='';
+      };
+      document.querySelector('button:last-child').onclick=()=>{localStorage.wrongSend='1'};
+    },popup);
+    assert.equal(await step('address'),'entered');
+    assert.equal(await step('subject'),'entered');
+    assert.equal(await step('body'),'filled');
+    assert.equal(await p.evaluate(()=>document.querySelector('[data-signature]').innerText),'Подпись');
+    assert.equal(await step('check'),'ready');
+    assert.equal(await step('saveDraft'),'saving');
+    assert.equal(await step('saved'),'closed');
+    await open('about:blank','');
+    await open('https://mail.yandex.ru/#drafts','<div role="row">ML hr@example.org</div>');
+    await p.evaluate(html=>{
+      document.querySelector('[role=row]').onclick=()=>{
+        const saved=JSON.parse(localStorage.mockDraft);
+        document.body.innerHTML=html;
+        document.querySelector('[aria-label="Кому"]').innerText=saved.address;
+        document.querySelector('textarea').value=saved.subject;
+        document.querySelector('.ComposeEditor div').innerHTML=saved.html;
+      };
+    },popup);
+    assert.equal(await step('openDraft'),'opened');
+    assert.equal(await step('verifyDraft'),'verified-text');
+    assert.equal(await p.evaluate(()=>localStorage.wrongSend),undefined);
+    await open('about:blank','');
+    await open('https://mail.yandex.ru/#compose','<form><input name="to"><input name="subject"><iframe></iframe><span role="status">Сохранение…</span></form>');
+    await p.evaluate(()=>document.querySelector('iframe').contentDocument.body.contentEditable='true');
+    assert.equal(await step('address'),'entered');
+    assert.equal(await step('subject'),'entered');
+    assert.equal(await step('body'),'filled');
+    assert.equal(await step('saveDraft'),'wait');
+    await p.evaluate(()=>document.querySelector('[role=status]').innerText='Черновик сохранён в 10:00');
+    assert.equal(await step('saved'),'saved');
+    await p.evaluate(()=>document.querySelector('[role=status]').innerText='Не удалось сохранить черновик');
+    assert.equal(await step('saved'),'error');
+    await open(job,'<h1>ML</h1><section><h2>Контакты</h2><div>Перейдите на https://jobs.example.org/v/10<br>www.example.org/jobs</div></section>');
+    assert.deepEqual((await contacts(job)).apply,['https://jobs.example.org/v/10','https://www.example.org/jobs']);
+    const sj='https://www.superjob.ru/vakansii/data-analyst-12345678.html';
+    const external='https://careers.example.org/jobs/12';
+    await open(sj,'<main><h1>Data analyst</h1><a target="_blank" href="'+external+'">Откликнуться на сайте работодателя</a><aside><a href="https://ads.example.org">Откликнуться</a></aside></main>');
+    assert.equal(await p.evaluate(()=>__ag.sjExternal()),external);
+    await open(external,'<main><div role="dialog"><h2>Регистрация</h2><input type=password value="not-for-the-model"></div></main>');
+    assert.equal(await p.evaluate(()=>__ag.sjStage()),'auth');
+    assert.ok(!(await p.evaluate(()=>__ag.snapshot())).includes('not-for-the-model'));
+    await open('https://careers.example.org/verify','<main><input autocomplete="one-time-code" value="example-secret"></main>');
+    assert.equal(await p.evaluate(()=>__ag.sjStage()),'auth');
+    await open(external,'<main><h2>Анкета</h2><form><textarea></textarea></form></main>');
+    assert.equal(await p.evaluate(()=>__ag.sjStage()),'form');
+    await open(external+'?ok','<main><h2>Спасибо за отклик!</h2></main>');
+    assert.equal(await p.evaluate(()=>__ag.sjStage()),'sent');
+    await open(sj,'<main>Вакансия</main><aside><h2>Вы откликнулись</h2></aside>');
+    assert.equal(await p.evaluate(()=>__ag.sjStage()),'page');
+    await open('https://hh.ru/vacancy/123','<input aria-invalid="true">');
+    assert.equal(await p.evaluate(()=>__ag.hhState()),'validation');
+    await open('https://hh.ru/vacancy/124','<button data-qa="vacancy-response-submit-popup" disabled>Отправить</button>');
+    assert.equal(await p.evaluate(()=>__ag.hhState()),'disabled');
+    await open('https://hh.ru/vacancy_response/125','<form>Вопросы работодателя</form>');
+    assert.equal(await p.evaluate(()=>__ag.hhState()),'questionnaire');
+    console.log('ODS, Telegram, Yandex Mail, SuperJob and hh local checks passed');
   } finally {await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

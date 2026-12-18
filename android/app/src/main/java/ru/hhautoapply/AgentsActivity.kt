@@ -82,6 +82,7 @@ class AgentsActivity : ComponentActivity() {
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
         }
         tile.addView(row(login, agent))
+        if (entry.key == "superjob") tile.addView(button("Сайты работодателей и входы") { EmployerSites.show(this) })
         return tile
     }
 }

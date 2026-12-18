@@ -73,6 +73,7 @@ class MainActivity : ComponentActivity() {
             button("Войти на hh.ru") { openLogin("https://hh.ru/account/login", "hh.ru") },
             button("🤖 Агент hh") { openAgent("hh") },
         ))
+        box.addView(button("Логи за день · посмотреть и поделиться") { startActivity(Intent(this, DailyLogActivity::class.java)) })
 
         // ---------- 3. Хабр Карьера ----------
         box.addView(header("3. Хабр Карьера"))
@@ -90,6 +91,7 @@ class MainActivity : ComponentActivity() {
             button("Войти в Telegram") { openLogin("https://web.telegram.org/k/", "Telegram Web") },
             button("Войти в Яндекс Почту") { openLogin(YandexMail.HOME, "Яндекс Почта") },
         ))
+        box.addView(button("Таблица вакансий и контактов ODS") { startActivity(Intent(this, OdsTableActivity::class.java)) })
         box.addView(button("📇 Найти контакты без отправки") { openAgent("ods_scan") })
         box.addView(button("✉️ Агент ODS → Telegram и Яндекс Почта") { openAgent("ods_tg") })
 
