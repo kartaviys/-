@@ -82,6 +82,9 @@ object AgentEngine {
                 override fun onPageFinished(view: WebView, url: String) { agent?.onPageFinished() }
             }
             w.webChromeClient = object : WebChromeClient() {
+                override fun onCreateWindow(view: WebView, dialog: Boolean, gesture: Boolean, result: android.os.Message): Boolean =
+                    agent?.superJobPopup?.create(view, result) == true
+
                 override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
                     val app = view.context.applicationContext
 
@@ -256,7 +259,7 @@ object AgentEngine {
         val letter = letterFor(ctx, llm, title, "", text, lang)
         val goal = AgentGoal(title, "", letter, lang)
         val outcome = if (source == "superjob") a.superJobApply(goal, needConfirm(ctx, source), initial)
-            else a.runGoal(goal, needConfirm(ctx, source))
+            else a.runGoal(goal, needConfirm(ctx, source), hh = source == "hh")
         val url = if (source == "superjob") initial.substringBefore('?').substringBefore('#') else a.currentUrl()
         val st = statusOf(outcome)
         val id = if (source == "superjob") Sites.byKey("superjob")?.link?.find(url)?.groupValues?.get(1) else null
@@ -756,7 +759,9 @@ object AgentEngine {
                 db.setStatus(app.vacancyId, "skipped"); continue
             }
             if (!a.open(app.formUrl)) { db.setStatus(app.vacancyId, "manual"); continue }
-            val outcome = a.runGoal(AgentGoal(app.title, app.employer, app.letter, resumeLang), needConfirm(ctx, app.channel))
+            val goal = AgentGoal(app.title, app.employer, app.letter, resumeLang)
+            val outcome = if (app.channel == "superjob") a.superJobApply(goal, needConfirm(ctx, app.channel), app.url)
+                else a.runGoal(goal, needConfirm(ctx, app.channel), hh = app.channel == "hh")
             val st = statusOf(outcome)
             db.setStatus(app.vacancyId, st)
             val ms = Timing.end(ctx, st == "applied")

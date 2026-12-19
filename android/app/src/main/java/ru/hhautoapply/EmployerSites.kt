@@ -16,6 +16,13 @@ object EmployerSites {
     }.getOrNull()
 
     fun superJob(host: String) = host == "superjob.ru" || host.endsWith(".superjob.ru")
+    internal fun isFormDestination(origin: String, url: String): Boolean {
+        val source = Sites.byKey("superjob")!!.link
+        if (!source.matches(origin) || host(url) == null || url.contains('\\')) return false
+        // Не принимаем соседнюю вакансию или ту же карточку с другой меткой.
+        return !source.matches(url)
+    }
+
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("employer-sites", Context.MODE_PRIVATE)
     fun remember(ctx: Context, host: String, job: String, login: String? = null) {
         val db = prefs(ctx)

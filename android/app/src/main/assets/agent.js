@@ -170,6 +170,57 @@ window.__ag = (function () {
         /^(откликнуться|отправить резюме|перейти на сайт работодателя|продолжить на сайте работодателя|apply)(?: на сайте( работодателя| компании)?| now)?$/i.test(clean(a.innerText || a.title))).map(a=>a.href));
       return urls.size === 1 ? [...urls][0] : '';
     },
+    // На мобильном SuperJob шапка, основной блок и подвал могут содержать одинаковую кнопку.
+    // Каждый раз находим блок с предупреждением и следующую за ним кнопку заново.
+    sjGate(activate = false) {
+      if (location.protocol !== 'https:' || !/(^|\.)superjob\.ru$/i.test(location.hostname) ||
+          !/^\/vakansii\/[^/]+-\d{6,}\.html$/i.test(location.pathname) || !document.body) return 'changed';
+      if (!['page','form'].includes(this.sjStage()) ||
+          [...document.querySelectorAll('[role=dialog],dialog[open],[aria-modal=true]')].some(vis)) return 'changed';
+      const notice = /принимает отклики только от тех соискателей,? которые заполнили анкету на (?:е[её]|сво[её]м|их) сайте/i;
+      const normalized = s => clean((s || '').replace(/[\u00ad\u200b]/g,''));
+      const excluded = 'footer,nav,[class*="recommend" i],[data-qa*="similar" i]';
+      const root = document.body;
+      if (!notice.test(normalized(root.innerText))) return 'changed';
+      // Ищем наименьший видимый контейнер текста. Учитываем переносы и вложенные span.
+      let block = root;
+      for (;;) {
+        const child = [...block.children].find(e => vis(e) && !e.matches(excluded) && notice.test(normalized(e.innerText)));
+        if (!child) break;
+        block = child;
+      }
+      if (block.closest(excluded)) return 'changed';
+      const interactive = 'button,a,[role=button],input[type=button],input[type=submit]';
+      const label = b => normalized(b.innerText || b.value || b.getAttribute('aria-label') || b.title);
+      const apply = /^(?:откликнуться(?: на сайте(?: работодателя| компании)?)?|перейти на сайт работодателя)$/i;
+      const busy = b => b.disabled || b.getAttribute('aria-disabled') === 'true' ||
+        b.matches('[aria-busy=true],[class*="loading" i]') ||
+        [...b.querySelectorAll('[role=progressbar],[aria-busy=true],[class*="spinner" i],[class*="loader" i],[class*="loading" i]')].some(vis) ||
+        (!label(b) && b.querySelector('svg'));
+      const after = e => !!(block.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const candidates = [...root.querySelectorAll(interactive + ',div,span')].filter(e => {
+        if (!after(e) || e.closest(excluded) || !vis(e)) return false;
+        if (!e.matches(interactive)) {
+          if (e.closest(interactive) || e.querySelector(interactive) || !apply.test(label(e)) ||
+              !(e.onclick || e.hasAttribute('tabindex') || getComputedStyle(e).cursor === 'pointer')) return false;
+        }
+        return apply.test(label(e)) || (!label(e) && busy(e));
+      });
+      const b = candidates[0];
+      if (!b) return 'pending';
+      // Не нажимаем submit даже при наличии объявления о внешней анкете.
+      if (b.matches('input[type=submit]') || (b.form && b.type === 'submit') ||
+          b.closest('form') && !b.matches('button[type=button],input[type=button],a[href]')) return 'changed';
+      const a = b.closest('a[href]');
+      if (a && (a.protocol !== 'https:' || a.username || a.password)) return 'unsafe';
+      if (busy(b)) return 'busy';
+      if (!activate) return 'external';
+      if (a) a.target = '_self';
+      b.scrollIntoView({block:'center'});
+      if (!b.isConnected || busy(b)) return 'pending';
+      b.click();
+      return 'ok';
+    },
     // Повтор допускается только для перехода к внешней анкете, вне формы отправки.
     portalButton(id, retry = false) {
       if (!/^(?:[\w-]+\.)*(?:superjob|geekjob)\.ru$/i.test(location.hostname) ||

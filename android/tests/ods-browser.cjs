@@ -195,6 +195,57 @@ const agent = asset('agent.js'), mail = asset('yandex-mail.js');
     await open(sj,'<main><h1>Data analyst</h1><a target="_blank" href="'+external+'">Откликнуться на сайте работодателя</a><aside><a href="https://ads.example.org">Откликнуться</a></aside></main>');
     assert.equal(await p.evaluate(()=>__ag.sjExternal()),external);
     const warning='Компания принимает отклики только от тех соискателей, которые заполнили анкету на ее сайте.';
+    const gate = (press=false)=>p.evaluate(activate=>__ag.sjGate(activate),press);
+    // Карточка мобильного сайта. Первая одноимённая кнопка и подписка в подвале не относятся к анкете.
+    const mobile = '<main><button id="wrong">Откликнуться</button><article>'+'Описание вакансии '.repeat(160)+
+      '</article><section>Откликнитесь еще 8 раз</section><div>'+warning.replace('на ее','на <span>её</span>')+
+      '</div><div> </div><section><button id="right"><span>Откликнуться</span></button></section>'+
+      '<aside class="recommend"><button>Откликнуться</button></aside><footer><input type="email"></footer></main>';
+    await open(sj,mobile);
+    await p.evaluate(()=>{
+      window.taps=[];
+      document.addEventListener('click',e=>{
+        const b=e.target.closest('button');
+        taps.push(b.id);
+        b.outerHTML='<button id="spinner" disabled><svg width="10" height="10"></svg></button>';
+      });
+    });
+    assert.equal(await p.evaluate(()=>__ag.sjStage()),'form');
+    assert.equal(await gate(),'external');
+    assert.equal(await gate(true),'ok');
+    assert.equal(await gate(true),'busy');
+    await p.evaluate(()=>document.querySelector('#spinner').outerHTML='<button id="again">Откликнуться</button>');
+    assert.equal(await gate(true),'ok');
+    assert.deepEqual(await p.evaluate(()=>taps),['right','again']);
+    await p.evaluate(()=>document.body.innerHTML='<main><form><textarea></textarea><button>Отправить</button></form></main>');
+    assert.equal(await gate(true),'changed');
+    for (const fixture of [
+      '<form><button>Откликнуться</button></form>',
+      '<button>Откликнуться</button><div role="dialog">Войти</div>',
+      '<button>Откликнуться</button><h2>Вы откликнулись</h2>',
+      '<button>Откликнуться</button><input type="password">'
+    ]) {
+      await open(sj,'<main><p>'+warning+'</p>'+fixture+'</main>');
+      assert.equal(await gate(true),'changed');
+    }
+    await open(sj,'<main><p>'+warning+'</p><form><button type="button">Откликнуться</button></form></main>');
+    assert.equal(await gate(),'external');
+    await open(sj,'<main><p>'+warning+'</p><a href="javascript:void(0)">Откликнуться</a></main>');
+    assert.equal(await gate(true),'unsafe');
+    await open(sj,'<main><p>'+warning+'</p><a target="_blank" href="'+external+'">Откликнуться</a></main>');
+    await Promise.all([p.waitForURL(external),gate(true)]);
+    await p.evaluate(agent);
+    assert.equal(await gate(true),'changed');
+    await open(sj,'<main><p>'+warning+'</p><button>Откликнуться</button></main>');
+    await p.evaluate(url=>{
+      document.querySelector('button').onclick=()=>setTimeout(()=>window.open(url,'_blank'),60);
+    },external);
+    // Имитируем выдачу ссылки отдельным окном. Сетевые запросы остаются внутри тестового контекста.
+    await p.context().route('**/*',r=>r.fulfill({status:200,body:'<main>Анкета</main>'}));
+    const [popupPage]=await Promise.all([p.waitForEvent('popup'),gate(true)]);
+    await popupPage.waitForURL(external);
+    await popupPage.close();
+    await p.context().unroute('**/*');
     for (const url of [sj,'https://geekjob.ru/vacancy/123456789012345678901234']) {
       await open(url,'<main><p>'+warning+'</p><button>Откликнуться</button></main>');
       const id=await p.evaluate(()=>{

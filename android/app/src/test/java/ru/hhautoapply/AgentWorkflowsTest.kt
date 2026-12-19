@@ -70,4 +70,27 @@ class AgentWorkflowsTest {
         repeat(59) { assertEquals(PortalTransition.Decision.WAIT, spinner.poll("busy")) }
         assertEquals(PortalTransition.Decision.HELP, spinner.poll("busy"))
     }
+
+    @Test fun hhHasItsOwnLimitAfterUpdate() {
+        val values = Prefs.sections.flatMap { it.fields }.associate { it.key to it.default }
+        assertEquals("30", values[Prefs.stepKey(true)])
+        assertEquals("20", values[Prefs.stepKey(false)])
+        val upgraded = values + ("agent_max_steps" to "20")
+        assertEquals("30", upgraded[Prefs.stepKey(true)])
+        assertEquals("20", upgraded[Prefs.stepKey(false)])
+    }
+
+    @Test fun popupOnlyAcceptsHttpsFromJobPage() {
+        val job = "https://www.superjob.ru/vakansii/analyst-12345678.html"
+        val link = "https://jobs.example.org/apply?position=42"
+        assertTrue(EmployerSites.isFormDestination(job, link))
+        assertTrue(EmployerSites.isFormDestination(job, "https://www.superjob.ru/redirect/?id=42"))
+        assertFalse(EmployerSites.isFormDestination(job, job + "?src=test"))
+        assertFalse(EmployerSites.isFormDestination(job, job.replace("12345678", "87654321")))
+        assertFalse(EmployerSites.isFormDestination(link, job))
+        assertFalse(EmployerSites.isFormDestination("https://fakesuperjob.ru/vakansii/ml-12345678.html", link))
+        listOf("about:blank", "http://jobs.example.org/", "https://a@jobs.example.org/", "file:///a", "javascript:void(0)").forEach {
+            assertFalse(EmployerSites.isFormDestination(job, it))
+        }
+    }
 }

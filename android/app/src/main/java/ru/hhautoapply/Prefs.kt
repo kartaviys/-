@@ -12,12 +12,13 @@ data class Section(val title: String, val fields: List<Field>)
 object Prefs {
     val sections = listOf(
         Section("hh.ru: режим работы", listOf(
+            Field("hh_max_steps", "Шагов на одну вакансию hh.ru (5–40)", FieldType.NUMBER, "30"),
             Field("hh_mode", "auto — API, если подключено, иначе через сайт; api — только API; site — только через сайт (Агент)", default = "auto"),
         )),
         Section("Браузерный агент", listOf(
             Field("agent_confirm", "Спрашивать подтверждение перед каждой отправкой (у LinkedIn отдельная настройка)", FieldType.BOOL, "false"),
             Field("agent_limit", "Сколько откликов агент делает за одну сессию", FieldType.NUMBER, "50"),
-            Field("agent_max_steps", "Максимум шагов агента на одну вакансию", FieldType.NUMBER, "20"),
+            Field("agent_max_steps", "Максимум шагов на вакансию на остальных сайтах (5–40)", FieldType.NUMBER, "20"),
             Field("site_daily_limit", "Откликов в сутки на каждом из остальных сайтов (SuperJob, компании, США, ОАЭ, Европа)", FieldType.NUMBER, "30"),
         )),
         Section("Хабр Карьера — агент", listOf(
@@ -185,6 +186,7 @@ object Prefs {
     private val defaults: Map<String, String> =
         sections.flatMap { it.fields }.associate { it.key to it.default }
 
+    internal fun stepKey(hh: Boolean) = if (hh) "hh_max_steps" else "agent_max_steps"
     fun sp(ctx: Context): SharedPreferences = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     fun get(ctx: Context, key: String): String = sp(ctx).getString(key, null) ?: defaults[key].orEmpty()

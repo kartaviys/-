@@ -54,7 +54,7 @@ class BrowserAgent(
     } ?: "unknown"
 
     private val agentJs by lazy { ctx.assets.open("agent.js").bufferedReader().readText() }
-    private val maxSteps get() = Prefs.int(ctx, "agent_max_steps").coerceIn(5, 40)
+    private fun stepLimit(hh: Boolean) = Prefs.int(ctx, Prefs.stepKey(hh)).coerceIn(5, 40)
     private val salary get() = Prefs.get(ctx, "salary_answer")
     private val facts get() = Prefs.get(ctx, "candidate_facts")
     private val submitRe = Regex("^\\s*(отправить|откликнуться|подтвердить|submit|apply|send|finish|отправить отклик)", RegexOption.IGNORE_CASE)
@@ -209,6 +209,72 @@ class BrowserAgent(
         return Outcome.SKIPPED
     }
 
+    internal var superJobPopup: SuperJobPopup? = null
+        private set
+
+    /** Вызываем только из проверенной карточки. Внешнюю анкету открываем в рабочем окне. */
+    private suspend fun openSuperJobGate(origin: String, initial: String): Boolean {
+        val transition = PortalTransition()
+        var destination: String? = null
+        var changed = false
+        status("SuperJob — открываю анкету на сайте работодателя…")
+        trace("Внешняя анкета · найдена инструкция работодателя")
+        try {
+            withContext(Dispatchers.Main) {
+                if (web.url == origin) {
+                    superJobPopup = SuperJobPopup(web, origin)
+                    superJobPopup?.start()
+                }
+            }
+            if (currentUrl() != origin) return true
+            if (initial == "external") {
+                if (call("window.__ag.sjGate(true)") == "ok") trace("Внешняя анкета · нажал кнопку")
+            }
+            var changes = 0
+            while (true) {
+                delay(500)
+                if (currentUrl() != origin) { changed = true; break }
+                destination = withContext(Dispatchers.Main) { superJobPopup?.destination }
+                if (destination != null) break
+                val state = call("window.__ag.sjGate()")
+                // Пока React меняет разметку, исчезновение кнопки не доказывает переход.
+                changes = if (state == "changed") changes + 1 else 0
+                when (transition.poll(if (changes == 1) "pending" else state)) {
+                    PortalTransition.Decision.NEXT -> { changed = true; break }
+                    PortalTransition.Decision.WAIT -> continue
+                    PortalTransition.Decision.HELP -> break
+                    PortalTransition.Decision.RETRY -> {
+                        if (currentUrl() != origin) { changed = true; break }
+                        if (call("window.__ag.sjGate(true)") == "ok") trace("Внешняя анкета · повтор перехода")
+                    }
+                }
+            }
+        } finally {
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
+                superJobPopup?.close()
+                superJobPopup = null
+            }
+        }
+        if (changed || currentUrl() != origin) {
+            trace("Внешняя анкета · страница изменилась")
+            delay(1200)
+            return true
+        }
+        destination?.let {
+            trace("Внешняя анкета · открываю ссылку из нового окна")
+            return open(it)
+        }
+        trace("Внешняя анкета · переход не подтверждён")
+        if (!human("SuperJob не открыл сайт работодателя. Откройте анкету в этом окне и нажмите «Готово», чтобы продолжить заполнение.")) return false
+        // После ручного нажатия переход может завершиться позже ответа пользователя.
+        repeat(16) {
+            delay(500)
+            if (currentUrl() != origin || call("window.__ag.sjGate()") == "changed") return true
+        }
+        trace("После помощи всё ещё открыта карточка SuperJob")
+        return false
+    }
+
     private suspend fun awaitPortal(url: String, id: String, allowRetry: Boolean): Boolean {
         val transition = PortalTransition()
         status("Жду открытия анкеты работодателя…")
@@ -236,18 +302,20 @@ class BrowserAgent(
         return human("Анкета не открылась. Откройте её в этом окне и нажмите «Готово», чтобы агент продолжил.")
     }
 
-    /** Доводит отклик до конца на текущей странице. */
     /**
+     * Доводит отклик до конца на текущей странице.
      * @param guard проверка перед каждым шагом (со 2-го): вернула результат — агент останавливается.
      *   Нужна, чтобы агент не бродил по сайту после отправки (например, Хабр открывает «Ваш отклик»).
      */
     suspend fun runGoal(g: AgentGoal, confirmSubmit: Boolean, guard: (suspend () -> Outcome?)? = null,
                         superJobUrl: String? = null, hh: Boolean = false): Outcome {
         val history = mutableListOf<String>()
+        val maxSteps = stepLimit(hh)
         val progress = StepProgress()
         val employers = mutableSetOf<String>()
         var followed = false
         var returnedToJob = false
+        var manualTransition = false
         val submitted = mutableSetOf<String>()
         val sj = superJobUrl != null
         val openedPortals = mutableSetOf<String>()
@@ -263,7 +331,8 @@ class BrowserAgent(
                     status("SuperJob → $domain · продолжаю отклик")
                     trace("Переход на сайт работодателя")
                 }
-                when (sjState()) {
+                val stage = sjState()
+                when (stage) {
                     "unsafe" -> return Outcome.SKIPPED
                     "sent" -> return Outcome.DONE
                     "auth" -> {
@@ -275,15 +344,35 @@ class BrowserAgent(
                         }
                         continue
                     }
-                    "page" -> if (!followed && EmployerSites.superJob(domain)) {
-                        val external = call("window.__ag.sjExternal()")
-                        if (EmployerSites.host(external) != null) {
-                            followed = true
-                            if (!open(external)) return Outcome.SKIPPED
-                            continue
+                    "page", "form" -> if (EmployerSites.superJob(domain)) {
+                        val origin = currentUrl()
+                        val jobPattern = Sites.byKey("superjob")!!.link
+                        val jobId = jobPattern.find(superJobUrl!!)?.groupValues?.get(1)
+                        val pageId = jobPattern.find(origin)?.groupValues?.get(1)
+                        if (pageId != null && jobId != null && pageId != jobId) return Outcome.SKIPPED
+                        if (pageId != null) {
+                            val gate = call("window.__ag.sjGate()")
+                            if (gate == "unsafe") return Outcome.SKIPPED
+                            if (gate in setOf("external", "busy", "pending")) {
+                                if (followed) {
+                                    trace("Внешняя анкета · остались на той же карточке, пропускаю")
+                                    return Outcome.SKIPPED
+                                }
+                                if (confirmSubmit && !confirm("Открыть анкету работодателя для «${g.title}»?")) return Outcome.SKIPPED
+                                followed = true
+                                if (!openSuperJobGate(origin, gate)) return Outcome.SKIPPED
+                                continue
+                            }
+                        }
+                        if (!followed && stage == "page") {
+                            val external = call("window.__ag.sjExternal()")
+                            if (EmployerSites.host(external) != null) {
+                                followed = true
+                                if (!open(external)) return Outcome.SKIPPED
+                                continue
+                            }
                         }
                     }
-                    "form" -> Unit
                     else -> { delay(800); continue }
                 }
             }
@@ -321,7 +410,7 @@ class BrowserAgent(
             val text = d.optString("text")
             val why = d.optString("why")
             val el = element(snap, id)
-            status("Шаг $step: $action ${describe(el)} — $why")
+            status("Шаг $step/$maxSteps: $action ${describe(el)} — $why")
             RunLog.add(ctx, "  агент: $action ${describe(el)} — $why")
 
             val actionLog = action.takeIf { it in setOf("type","click","select","back","scroll","wait","human","done","fail") } ?: "unknown"
@@ -338,6 +427,12 @@ class BrowserAgent(
             }
             if (progress.repeated(snap, action, el, text)) {
                 trace("Стоп · одно и то же действие без прогресса · $stage · $actionLog $qa")
+                if (sj && action == "click" && !manualTransition) {
+                    manualTransition = true
+                    if (!human("Переход не сработал. Откройте следующий экран анкеты и нажмите «Готово». Я продолжу заполнение.")) return Outcome.SKIPPED
+                    delay(1000)
+                    continue
+                }
                 if (!human("Страница не меняется после $actionLog. Проверьте обязательные поля и завершите отклик вручную.")) return Outcome.SKIPPED
                 return if (hh && !hhApplied()) Outcome.SKIPPED else Outcome.HUMAN_DONE
             }
@@ -415,6 +510,11 @@ class BrowserAgent(
             trace("Шаг $step · результат " + (result.takeIf { it in setOf("ok","missing","no-option","unsafe","unknown") } ?: "нет ответа"))
             history += "$step. $action ${describe(el)}${if (action == "type") " = «${text.take(40)}»" else ""} → $result"
             delay(1200 + Random.nextLong(1500))
+        }
+        // На последнем шаге могла состояться отправка. Дожидаемся квитанции сайта.
+        if (hh || sj) repeat(5) {
+            if ((hh && hhApplied()) || (sj && sjState() == "sent")) return Outcome.DONE
+            delay(600)
         }
         trace("Стоп · исчерпаны $maxSteps шагов")
         return if (human("Агент не справился за $maxSteps шагов")) Outcome.HUMAN_DONE else Outcome.SKIPPED
@@ -759,7 +859,7 @@ class BrowserAgent(
             На проверенном последнем шаге выбери Submit application. Нажимай только элементы формы.
             Поля с пометкой «заполнено» уже содержат данные, сохраняй их при отсутствии причины менять.
         """.trimIndent()
-        for (step in 1..maxSteps) {
+        for (step in 1..stepLimit(false)) {
             when (state()) {
                 "sent" -> return LiApply.SENT
                 "limit" -> return LiApply.LIMIT
