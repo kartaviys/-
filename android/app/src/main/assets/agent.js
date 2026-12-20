@@ -141,9 +141,21 @@ window.__ag = (function () {
       const text = clean(root === document ? (document.body ? document.body.innerText : '') : root.innerText).slice(0, 2500);
       return JSON.stringify({ url: location.href, title: document.title, text, elements, scroll: Math.round(window.scrollY) });
     },
+    // Некоторые сайты отдают вместо HTTP 404 обычную HTML-страницу с описанием ошибки.
+    sjUnavailable() {
+      const root = document.querySelector('main,[role=main]') || document.body;
+      if (!root) return false;
+      const text = clean(root.innerText).toLowerCase();
+      const error = /^(?:(?:ошибка|error)\s*)?(?:404|410)(?:\s*[.:—-]?\s*(?:page not found|страница не найдена|not found|gone))?$|^(?:такой страницы нет|страница (?:не найдена|удалена|не существует)|page not found|вакансия (?:закрыта|удалена|в архиве|не найдена|больше не доступна|больше недоступна)|(?:this )?(?:job|position) (?:is no longer available|has been closed|has expired))[.!]?$/i;
+      if ([...root.querySelectorAll('h1,h2,[role=heading],[role=alert]')].some(e =>
+          vis(e) && !e.closest('aside,nav,footer,[class*="recommend" i]') && error.test(clean(e.innerText)))) return true;
+      if (text.length > 1600 || [...root.querySelectorAll('textarea,input[type=email],input[type=password]')].some(vis)) return false;
+      return error.test(text) || /вы зашли на несуществующую страницу[.!]?|такой страницы нет[.!]? (?:вернитесь|вы зашли)|the page you (?:are looking for|requested) (?:could not be found|does not exist)/i.test(text);
+    },
     // Одноразовые коды, пароли и формы регистрации остаются в руках пользователя.
     sjStage() {
       if (location.protocol !== 'https:') return 'unsafe';
+      if (this.sjUnavailable()) return 'unavailable';
       const modal = [...document.querySelectorAll('[role=dialog], dialog[open], [aria-modal=true]')].find(vis);
       const root = modal || document.querySelector('main') || document.body;
       if (!root) return 'wait';
@@ -179,8 +191,12 @@ window.__ag = (function () {
           [...document.querySelectorAll('[role=dialog],dialog[open],[aria-modal=true]')].some(vis)) return 'changed';
       const notice = /принимает отклики только от тех соискателей,? которые заполнили анкету на (?:е[её]|сво[её]м|их) сайте/i;
       const normalized = s => clean((s || '').replace(/[\u00ad\u200b]/g,''));
-      const excluded = 'footer,nav,[class*="recommend" i],[data-qa*="similar" i]';
-      const root = document.body;
+      const excluded = 'nav,[class*="recommend" i],[data-qa*="similar" i]';
+      // На телефоне блок с предупреждением и кнопкой может находиться в закреплённом footer.
+      // Обычный подвал, навигация и рекомендации не участвуют в выборе кнопки.
+      const bars = [...document.querySelectorAll('footer,[role=contentinfo]')].filter(e =>
+        vis(e) && !e.closest(excluded) && notice.test(normalized(e.innerText)));
+      const root = bars.find(e => ['fixed','sticky'].includes(getComputedStyle(e).position)) || bars[0] || document.body;
       if (!notice.test(normalized(root.innerText))) return 'changed';
       // Ищем наименьший видимый контейнер текста. Учитываем переносы и вложенные span.
       let block = root;
@@ -200,6 +216,7 @@ window.__ag = (function () {
       const after = e => !!(block.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING);
       const candidates = [...root.querySelectorAll(interactive + ',div,span')].filter(e => {
         if (!after(e) || e.closest(excluded) || !vis(e)) return false;
+        if (root === document.body && e.closest('footer,[role=contentinfo]')) return false;
         if (!e.matches(interactive)) {
           if (e.closest(interactive) || e.querySelector(interactive) || !apply.test(label(e)) ||
               !(e.onclick || e.hasAttribute('tabindex') || getComputedStyle(e).cursor === 'pointer')) return false;

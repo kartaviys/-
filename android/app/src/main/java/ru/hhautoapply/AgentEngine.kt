@@ -79,6 +79,12 @@ object AgentEngine {
             w.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                     request.url.scheme != "http" && request.url.scheme != "https"
+                override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                    agent?.sjPage?.starting()
+                }
+                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceResponse) {
+                    agent?.sjPage?.response(request.isForMainFrame, request.url.toString(), error.statusCode)
+                }
                 override fun onPageFinished(view: WebView, url: String) { agent?.onPageFinished() }
             }
             w.webChromeClient = object : WebChromeClient() {
@@ -253,6 +259,7 @@ object AgentEngine {
         Timing.begin(ctx, source.ifBlank { "single" })
         val initial = a.currentUrl()
         if (source == "superjob" && !a.employerLogin(initial, restore = true)) return "SuperJob · вход не завершён"
+        if (source == "superjob" && a.superJobUnavailable()) return "SuperJob · ${a.superJobIssue}"
         val title = withContext(Dispatchers.Main) { web?.title.orEmpty() }
         val text = a.call("window.__ag.bodyText()")
         val lang = Text.detectLanguage("$title $text").also { resumeLang = it }
@@ -263,7 +270,7 @@ object AgentEngine {
         val url = if (source == "superjob") initial.substringBefore('?').substringBefore('#') else a.currentUrl()
         val st = statusOf(outcome)
         val id = if (source == "superjob") Sites.byKey("superjob")?.link?.find(url)?.groupValues?.get(1) else null
-        Db(ctx).use { it.record("$source:${id ?: url.hashCode()}", title, "", url, url, lang, st, source, letter) }
+        Db(ctx).use { it.record("$source:${id ?: url.hashCode()}", title, "", url, url, lang, st, source, letter, a.superJobIssue) }
         val msg = "Готово: ${Db.STATUS_RU[st]} — $title (${Timing.dur(Timing.end(ctx, st == "applied"))})"
         status.value = "$msg. Можно открыть следующую вакансию и снова нажать «Старт»."
         return msg
@@ -321,6 +328,11 @@ object AgentEngine {
                         db.record(id, v.title, "", v.url, v.url, "", "manual", def.key, error = "Требуется вход или регистрация")
                         continue
                     }
+                    if (def.key == "superjob" && a.superJobUnavailable()) {
+                        db.record(id, v.title, "", v.url, v.url, "", "manual", def.key, error = a.superJobIssue)
+                        Timing.end(ctx, false)
+                        continue
+                    }
                     val job = a.siteJob(def, v)
                     if (job == null) {
                         RunLog.add(ctx, "${def.name}: не удалось подтвердить карточку «${v.title}». Проверьте вход на сайт.")
@@ -349,7 +361,8 @@ object AgentEngine {
                     val uncertain = def.strict && statusOf(outcome) == "applied" && !a.pageApplied()
                     val st = if (uncertain) "manual" else statusOf(outcome)
                     db.record(id, title, company, v.url, v.url, lang, st, def.key, letter,
-                        if (uncertain || (def.key == "superjob" && st == "manual")) "Нет подтверждения отправки. Проверьте отклик на сайте." else "")
+                        if (def.key == "superjob" && a.superJobIssue.isNotEmpty()) a.superJobIssue
+                        else if (uncertain || (def.key == "superjob" && st == "manual")) "Нет подтверждения отправки. Проверьте отклик на сайте." else "")
                     val ms = Timing.end(ctx, st == "applied")
                     RunLog.add(ctx, "• [${def.name}] [$lang] $title → ${Db.STATUS_RU[st]} (${Timing.dur(ms)})")
                     if (uncertain) {
@@ -763,7 +776,9 @@ object AgentEngine {
             val outcome = if (app.channel == "superjob") a.superJobApply(goal, needConfirm(ctx, app.channel), app.url)
                 else a.runGoal(goal, needConfirm(ctx, app.channel), hh = app.channel == "hh")
             val st = statusOf(outcome)
-            db.setStatus(app.vacancyId, st)
+            if (app.channel == "superjob" && a.superJobIssue.isNotEmpty()) {
+                db.record(app.vacancyId, app.title, app.employer, app.url, app.formUrl, app.language, st, app.channel, app.letter, a.superJobIssue)
+            } else db.setStatus(app.vacancyId, st)
             val ms = Timing.end(ctx, st == "applied")
             RunLog.add(ctx, "• [$src] ${app.title} → ${Db.STATUS_RU[st]} (${Timing.dur(ms)})")
             if (st == "applied") { done++; pause(ctx) }

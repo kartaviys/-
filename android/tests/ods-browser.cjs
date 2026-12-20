@@ -196,6 +196,28 @@ const agent = asset('agent.js'), mail = asset('yandex-mail.js');
     assert.equal(await p.evaluate(()=>__ag.sjExternal()),external);
     const warning='Компания принимает отклики только от тех соискателей, которые заполнили анкету на ее сайте.';
     const gate = (press=false)=>p.evaluate(activate=>__ag.sjGate(activate),press);
+    const dead = '<main><h1>Такой страницы нет</h1><p>Вы зашли на несуществующую страницу. Вернитесь на Главную</p><a href="/">Вернуться на главную</a></main>';
+    for (const address of [sj,external]) {
+      for (const m of [dead, '<div>Вы зашли на несуществующую страницу.</div>', '<h1>Вакансия в архиве</h1>', '<h1>404 — Page not found</h1>']) {
+        await open(address,m);
+        assert.equal(await p.evaluate(()=>__ag.sjStage()),'unavailable');
+        assert.equal(await gate(true),'changed');
+        assert.equal(await p.evaluate(()=>__ag.sjExternal()),'');
+      }
+    }
+    await open(external,'<main><h1>Разработчик</h1><p>Настройка страниц 404</p><aside><h2>Вакансия закрыта</h2></aside><form><textarea></textarea></form></main>');
+    assert.equal(await p.evaluate(()=>__ag.sjStage()),'form');
+    for (const tag of ['footer','div role="contentinfo"']) {
+      await open(sj,'<main><h1>Аналитик</h1><button id="top">Откликнуться</button></main><'+tag+' style="position:fixed;bottom:0"><p>'+warning+'</p><button id="fixed">Откликнуться</button></'+tag.split(' ')[0]+'>');
+      await p.evaluate(()=>document.addEventListener('click',e=>window.pressed=e.target.id));
+      assert.equal(await gate(),'external');
+      assert.equal(await gate(true),'ok');
+      assert.equal(await p.evaluate(()=>window.pressed),'fixed');
+    }
+    await open(sj,'<main><p>'+warning+'</p></main><footer><button>Откликнуться</button></footer>');
+    assert.equal(await gate(true),'pending');
+    await open(sj,'<main>Аналитик</main><footer><p>'+warning+'</p><form><button type="submit">Откликнуться</button></form></footer>');
+    assert.equal(await gate(true),'changed');
     // Карточка мобильного сайта. Первая одноимённая кнопка и подписка в подвале не относятся к анкете.
     const mobile = '<main><button id="wrong">Откликнуться</button><article>'+'Описание вакансии '.repeat(160)+
       '</article><section>Откликнитесь еще 8 раз</section><div>'+warning.replace('на ее','на <span>её</span>')+

@@ -173,10 +173,30 @@ class BrowserAgent(
 
     private fun describe(e: JSONObject?) = e?.let { (it.optString("text").ifBlank { it.optString("qa") }).take(50) }.orEmpty()
 
-    private suspend fun sjState() = call("window.__ag.sjStage()")
+    internal val sjPage = SuperJobPage()
+    var superJobIssue = ""
+        private set
+
+    private suspend fun sjState(): String {
+        val url = currentUrl()
+        val code = sjPage.code(url)
+        val state = if (code != null) "unavailable" else call("window.__ag.sjStage()")
+        if (state == "unavailable" && superJobIssue.isEmpty()) {
+            val host = EmployerSites.host(url).orEmpty()
+            superJobIssue = "Страница вакансии или анкеты недоступна" + (code?.let { " · HTTP $it" } ?: "")
+            trace("$superJobIssue · $host")
+            status("SuperJob — $superJobIssue. Пропускаю.")
+        }
+        return state
+    }
+
+    suspend fun superJobUnavailable(): Boolean = sjState() == "unavailable"
+
+    private suspend fun portalHelp(text: String) = sjPage.waitForHelp(::superJobUnavailable) { human(text) }
 
     /** Вход не завершает отклик. До исчезновения формы входа её снимок не уходит в модель. */
     suspend fun employerLogin(job: String, restore: Boolean = false): Boolean {
+        if (restore) superJobIssue = ""
         repeat(3) {
             if (sjState() != "auth") return true
             val domain = EmployerSites.host(currentUrl()) ?: return false
@@ -199,6 +219,7 @@ class BrowserAgent(
     }
 
     suspend fun superJobApply(g: AgentGoal, confirmSubmit: Boolean, job: String): Outcome {
+        superJobIssue = ""
         val outcome = runGoal(g, confirmSubmit, superJobUrl = job)
         if (outcome != Outcome.DONE && outcome != Outcome.HUMAN_DONE) return outcome
         repeat(5) {
@@ -237,6 +258,7 @@ class BrowserAgent(
                 destination = withContext(Dispatchers.Main) { superJobPopup?.destination }
                 if (destination != null) break
                 val state = call("window.__ag.sjGate()")
+                if (state == "changed" && superJobUnavailable()) return false
                 // Пока React меняет разметку, исчезновение кнопки не доказывает переход.
                 changes = if (state == "changed") changes + 1 else 0
                 when (transition.poll(if (changes == 1) "pending" else state)) {
@@ -265,7 +287,7 @@ class BrowserAgent(
             return open(it)
         }
         trace("Внешняя анкета · переход не подтверждён")
-        if (!human("SuperJob не открыл сайт работодателя. Откройте анкету в этом окне и нажмите «Готово», чтобы продолжить заполнение.")) return false
+        if (!portalHelp("SuperJob не открыл сайт работодателя. Откройте анкету в этом окне и нажмите «Готово», чтобы продолжить заполнение.")) return false
         // После ручного нажатия переход может завершиться позже ответа пользователя.
         repeat(16) {
             delay(500)
@@ -299,7 +321,8 @@ class BrowserAgent(
             }
         }
         trace("Переход к анкете не подтверждён")
-        return human("Анкета не открылась. Откройте её в этом окне и нажмите «Готово», чтобы агент продолжил.")
+        val hint = "Анкета не открылась. Откройте её в этом окне и нажмите «Готово», чтобы агент продолжил."
+        return if (EmployerSites.host(url)?.let(EmployerSites::superJob) == true) portalHelp(hint) else human(hint)
     }
 
     /**
@@ -333,7 +356,7 @@ class BrowserAgent(
                 }
                 val stage = sjState()
                 when (stage) {
-                    "unsafe" -> return Outcome.SKIPPED
+                    "unsafe", "unavailable" -> return Outcome.SKIPPED
                     "sent" -> return Outcome.DONE
                     "auth" -> {
                         if (!employerLogin(superJobUrl!!)) return Outcome.SKIPPED
@@ -386,7 +409,10 @@ class BrowserAgent(
                 delay(2000); continue
             }
             if (sj) {
-                if (sjState() == "auth") continue
+                when (sjState()) {
+                    "auth" -> continue
+                    "unavailable" -> return Outcome.SKIPPED
+                }
                 snap.put("url", snap.optString("url").substringBefore('?').substringBefore('#'))
                 val controls = snap.optJSONArray("elements")
                 if (controls != null) for (i in 0 until controls.length()) {
@@ -429,7 +455,7 @@ class BrowserAgent(
                 trace("Стоп · одно и то же действие без прогресса · $stage · $actionLog $qa")
                 if (sj && action == "click" && !manualTransition) {
                     manualTransition = true
-                    if (!human("Переход не сработал. Откройте следующий экран анкеты и нажмите «Готово». Я продолжу заполнение.")) return Outcome.SKIPPED
+                    if (!portalHelp("Переход не сработал. Откройте следующий экран анкеты и нажмите «Готово». Я продолжу заполнение.")) return Outcome.SKIPPED
                     delay(1000)
                     continue
                 }
@@ -513,7 +539,11 @@ class BrowserAgent(
         }
         // На последнем шаге могла состояться отправка. Дожидаемся квитанции сайта.
         if (hh || sj) repeat(5) {
-            if ((hh && hhApplied()) || (sj && sjState() == "sent")) return Outcome.DONE
+            if (hh && hhApplied()) return Outcome.DONE
+            if (sj) when (sjState()) {
+                "sent" -> return Outcome.DONE
+                "unavailable" -> return Outcome.SKIPPED
+            }
             delay(600)
         }
         trace("Стоп · исчерпаны $maxSteps шагов")
