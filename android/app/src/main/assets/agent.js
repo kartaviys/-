@@ -143,6 +143,19 @@ window.__ag = (function () {
     },
     // В длинной карточке активная форма часто добавляется в конец body.
     // За пределами открытого окна элементы страницы не должны попадать в список действий.
+    // Никогда не меняет data-ag-id текущего снимка. Текст и значения остаются на странице.
+    progressKey() {
+      const scope = [...document.querySelectorAll('[role=dialog],dialog[open],[aria-modal=true]')].filter(vis).pop()
+        || document.querySelector('main') || document.body;
+      if (!scope) return '';
+      const fields = [...scope.querySelectorAll('input:not([type=hidden]):not([type=password]),textarea,select,[contenteditable=true],button,[role=radio],[role=checkbox],h1,h2,[role=alert],[role=status]')]
+        .filter(vis).slice(0,180).map(e => [e.name,e.type,e.disabled,e.checked,e.getAttribute('aria-checked'),
+          e.autocomplete === 'one-time-code' ? '' : (e.value || e.innerText || '').slice(0,1500)]);
+      const key = JSON.stringify([location.origin,location.pathname,scope.getAttribute('role'),fields]);
+      let h=0;
+      for (let i=0;i<key.length;i++) h=(Math.imul(h,31)+key.charCodeAt(i))|0;
+      return String(h);
+    },
     sjSnapshot() {
       if (!['form','page'].includes(this.sjStage())) return '{}';
       const dialogs = [...document.querySelectorAll('[role=dialog],dialog[open],[aria-modal=true]')].filter(vis);
@@ -292,6 +305,64 @@ window.__ag = (function () {
       if (!external) return 'changed';
       if (!retry) return 'external';
       return this.click(id, true);
+    },
+    hhReceipt() {
+      if (!/(^|\.)hh\.ru$/i.test(location.hostname)) return false;
+      const skip = 'aside,nav,footer,[class*="recommend" i],[data-qa*="similar" i],[data-qa*="serp-item" i],[data-qa="vacancy-description"]';
+      const nodes = document.querySelectorAll('[data-qa="vacancy-response-link-view-topic"],[role=status],[role=alert],[role=dialog],h1,h2,h3,button,p,span,div');
+      return [...nodes].some(e => !e.closest(skip) &&
+        (e.dataset.qa === 'vacancy-response-link-view-topic' ||
+          (e.childElementCount < 5 && !e.querySelector(skip) && e.textContent.length < 300 &&
+            /^(?:ваш[е]?\s+)?(?:резюме доставлено|отклик (?:успешно )?отправлен|вы (?:уже )?откликнулись)(?:[.! ,]|$)/i.test(clean(e.textContent)) &&
+            !/отправлен (?:не |будет)/i.test(e.textContent))) && vis(e));
+    },
+    hhSnapshot() {
+      const dialog = [...document.querySelectorAll('[role=dialog],[aria-modal=true],dialog[open]')].filter(vis).pop();
+      const letter = [...document.querySelectorAll('[data-qa=vacancy-response-popup-form-letter-input],[data-qa=vacancy-response-letter-input]')].find(vis);
+      return this.snapshot(dialog || letter?.closest('form') || document);
+    },
+    geekScope() {
+      const modal = [...document.querySelectorAll('[role=dialog],[aria-modal=true],dialog[open],.modal,.popup')].filter(vis).pop();
+      const root = modal || document.querySelector('main') || document.querySelector('article') || document.body;
+      if (!root) return null;
+      const forms = [...root.querySelectorAll('form,[data-response-form],.response-form,.apply-form')].filter(f =>
+        vis(f) && !f.closest('nav,aside,footer,[class*="recommend" i]') &&
+        (/отклик|сопроводительн|резюме|apply|cover letter/i.test(f.innerText + ' ' + (f.getAttribute('action')||'')) ||
+         f.querySelector('textarea[name*="letter" i],input[name*=resume i]')));
+      return forms.length === 1 ? forms[0] : root;
+    },
+    geekStage() {
+      const stage = this.sjStage();
+      if (['auth','unsafe','sent','unavailable','wait'].includes(stage)) return stage;
+      const root = this.geekScope();
+      if (!root) return 'wait';
+      if (/для отклика.{0,40}(войти|авторизоваться|войдите)/i.test(clean(root.innerText))) return 'auth';
+      if ([...root.querySelectorAll('p,span,.notice')].some(e => vis(e) &&
+          !e.closest('aside,nav,footer,[class*="recommend" i]') &&
+          /^(?:вы (?:уже )?откликнулись(?: на (?:эту )?вакансию)?|(?:ваш )?отклик (?:успешно )?(?:отправлен|принят))(?:[.!]|$)/i.test(clean(e.innerText)))) return 'sent';
+      return root.matches('form') || [...root.querySelectorAll('textarea,input[type=file],select,[contenteditable=true]')].some(vis) ? 'form' : 'page';
+    },
+    geekTarget(id, root = this.geekScope(), stage = this.geekStage()) {
+      if (!/^e\d+$/.test(id)) return 'missing';
+      const node = el(id);
+      if (!node || !root?.contains(node) || !['form','page'].includes(stage) || node.disabled ||
+          (!vis(node) && node.type !== 'file') || node.getAttribute('aria-disabled') === 'true' ||
+          node.closest('nav,aside,footer,[class*="recommend" i],[class*="similar" i],form[role=search]') ||
+          node.matches('[type=password],[type=search],[autocomplete=one-time-code]')) return 'missing';
+      const label = clean(node.innerText || node.value || node.getAttribute('aria-label'));
+      const apply = /^(откликнуться|отклик на вакансию|отправить (отклик|резюме)|apply(?: now)?)(?:\s|$)/i.test(label);
+      if ((stage === 'page' || node.closest('a[href]')) && !apply) return 'unsafe';
+      if (node.matches('button,[role=button],a,[type=submit]') &&
+          (/^(?:отправить|подтвердить отклик|submit|send)(?:\s|$)/i.test(label) || (apply && stage === 'form'))) return 'submit';
+      return 'ready';
+    },
+    geekSnapshot() {
+      const root = this.geekScope(), stage = this.geekStage();
+      if (!root || !['page','form'].includes(stage)) return '{}';
+      const snap = JSON.parse(this.snapshot(root));
+      snap.elements = snap.elements.filter(item => ['ready','submit'].includes(this.geekTarget(item.id,root,stage)));
+      snap.dialog = !!root.closest('[role=dialog],[aria-modal=true],dialog[open],.modal,.popup');
+      return JSON.stringify(snap);
     },
     hhState() {
       const has = selector => [...document.querySelectorAll(selector)].some(vis);
@@ -484,6 +555,14 @@ window.__ag = (function () {
         const template = document.createElement('template');
         template.innerHTML = String(j.description || '').replace(/<\/?(?:p|div|br|li|h[1-6])\b[^>]*>/gi, ' ');
         return info(j.title, j.hiringOrganization?.name, template.content.textContent);
+      }
+      if (site === 'superjob') {
+        const root = document.querySelector('[itemprop=description],[data-qa="vacancy-description"]') ||
+          document.querySelector('main,article') || document.body;
+        const copy = root.cloneNode(true);
+        copy.querySelectorAll('script,style,header,footer,nav,aside,[class*="recommend" i],[data-qa*="similar" i]').forEach(e=>e.remove());
+        copy.querySelectorAll('p,div,br,li,h1,h2').forEach(e=>e.append(' '));
+        return info(text('h1') || text('[itemprop=title]'), text('[itemprop=hiringOrganization]'), copy.textContent);
       }
       if (site === 'foundit_ae') return info(text('#jdPageTitle'), text('#jgPageCompany'), text('#descriptionContent'));
       if (site.startsWith('indeed_')) return info(text('h1'), text('[data-testid="inlineHeader-companyName"]'),

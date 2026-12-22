@@ -48,11 +48,16 @@ object Text {
     )
     val forbidden = Regex("парол|password|cvv|cvc|номер\\s*карты|card\\s*number|паспорт|passport|снилс|инн\\b", RegexOption.IGNORE_CASE)
 
-    fun titleOk(name: String, include: List<String>, exclude: List<String>): Boolean {
+    fun titleRejection(name: String, include: List<String>, exclude: List<String>): String? {
         val low = name.lowercase()
-        if (include.isNotEmpty() && include.none { Regex("\\b" + Regex.escape(it.lowercase())).containsMatchIn(low) }) return false
-        return exclude.none { Regex("\\b" + Regex.escape(it.lowercase())).containsMatchIn(low) }
+        fun matches(term: String) = Regex("\\b" + Regex.escape(term.lowercase())).containsMatchIn(low)
+        exclude.firstOrNull(::matches)?.let { return "Исключение в названии — «$it»" }
+        if (include.isNotEmpty() && include.none(::matches)) return "В названии нет слов из списка подходящих"
+        return null
     }
+
+    fun titleOk(name: String, include: List<String>, exclude: List<String>) =
+        titleRejection(name, include, exclude) == null
 
     private val cvTerms = Regex(
         "computer vision|компьютерн\\w* зрени|opencv|yolo|детекци\\w* объект|сегментаци\\w* изображ|" +

@@ -52,8 +52,11 @@ object Ods {
                     val id = "ods:${m.groupValues[2]}"
                     seen++
                     if (db.status(id) != null || !known.add(url.trimEnd('/'))) { oldInPage++; continue }
-                    val ok = Text.titleOk(title, include, exclude) && !Text.isCvHeavy(text) &&
-                        !junior.containsMatchIn(title)
+                    val ok = db.passes(id, title, url, "ods", when {
+                        junior.containsMatchIn(title) -> "Начальная позиция или стажировка"
+                        Text.isCvHeavy(text) -> "Компьютерное зрение"
+                        else -> Text.titleRejection(title, include, exclude)
+                    })
                     if (!ok) { db.record(id, title, "", url, url, "", "hidden", "ods"); continue } // не подходит — помним, чтобы не смотреть снова
                     val date = dateRe.find(chunk)?.groupValues?.get(1)?.take(10).orEmpty()
                     // Компания/зарплата/формат — вторая-третья строки поста; описание — остальное
@@ -118,8 +121,9 @@ object Ods {
         val exclude = Prefs.list(ctx, "title_exclude")
         val saved = db.list("channel = 'ods'").groupBy { it.url.substringBefore('?').trimEnd('/') }
         val todo = jobs.entries.filter { (url, title) ->
-            Text.titleOk(title, include, exclude) && !junior.containsMatchIn(title) &&
-                saved[url].orEmpty().none { it.status != "saved" || OdsOutreach.isProtected(it) }
+            saved[url].orEmpty().none { it.status != "saved" || OdsOutreach.isProtected(it) } &&
+                db.passes("ods:filter:$url", title, url, "ods", if (junior.containsMatchIn(title))
+                    "Начальная позиция или стажировка" else Text.titleRejection(title, include, exclude))
         }.sortedBy { saved[it.key]?.firstOrNull()?.note?.startsWith("контакты:") == true }.take(40)
         val myEmail = Prefs.get(ctx, "email").trim()
         val myTg = handle(Prefs.get(ctx, "telegram"), telegramPrefix)
@@ -144,7 +148,10 @@ object Ods {
             }
             val c = page
             val details = c.optString("details")
-            if (Text.isCvHeavy(details)) continue
+            if (Text.isCvHeavy(details)) {
+                db.passes("ods:filter:$url", title, url, "ods", "Компьютерное зрение")
+                continue
+            }
             fun arr(k: String) = c.optJSONArray(k)?.let { j -> (0 until j.length()).map { j.getString(it) } }.orEmpty()
             val emails = arr("emails").filterNot { it.equals(myEmail, ignoreCase = true) }.distinctBy { it.lowercase() }
             val tgs = arr("telegrams").filterNot { handle(it, telegramPrefix) == myTg }

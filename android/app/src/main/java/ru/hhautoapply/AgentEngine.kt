@@ -182,13 +182,14 @@ object AgentEngine {
 
     /** Подходит ли вакансия под целевые роли (нейросеть). Не подходит — пишем в журнал как «пропущена» с причиной. */
     private suspend fun fits(ctx: Context, llm: Llm, db: Db, id: String, title: String, company: String, url: String,
-                             desc: String, channel: String): Boolean {
+                             desc: String, channel: String, borderline: Boolean = false): Boolean {
         status.value = "Проверяю, подходит ли «$title»…"
         val resume = Prefs.get(ctx, "ru_resume_text").ifBlank { Prefs.get(ctx, "en_resume_text") }
-        val (ok, reason) = withContext(Dispatchers.IO) { Letters.assess(llm, title, desc, Prefs.get(ctx, "target_roles"), resume) }
+        val (ok, reason) = withContext(Dispatchers.IO) { Letters.assess(llm, title, desc, Prefs.get(ctx, "target_roles"), resume, borderline) }
         Timing.assessed(ctx, channel, ok)
         if (!ok) {
-            db.record(id, title, company, url, url, "", "skipped", channel, error = "не подходит: $reason")
+            if (borderline && reason == Letters.NO_REVIEW) db.passes(id, title, url, channel, reason)
+            else db.record(id, title, company, url, url, "", "skipped", channel, error = "не подходит: $reason")
             RunLog.add(ctx, "  ✗ $title — не подходит: $reason")
         }
         return ok
@@ -263,14 +264,24 @@ object AgentEngine {
         val title = withContext(Dispatchers.Main) { web?.title.orEmpty() }
         val text = a.call("window.__ag.bodyText()")
         val lang = Text.detectLanguage("$title $text").also { resumeLang = it }
-        val letter = letterFor(ctx, llm, title, "", text, lang)
-        val goal = AgentGoal(title, "", letter, lang)
-        val outcome = if (source == "superjob") a.superJobApply(goal, needConfirm(ctx, source), initial)
-            else a.runGoal(goal, needConfirm(ctx, source), hh = source == "hh")
-        val url = if (source == "superjob") initial.substringBefore('?').substringBefore('#') else a.currentUrl()
-        val st = statusOf(outcome)
-        val id = if (source == "superjob") Sites.byKey("superjob")?.link?.find(url)?.groupValues?.get(1) else null
-        Db(ctx).use { it.record("$source:${id ?: url.hashCode()}", title, "", url, url, lang, st, source, letter, a.superJobIssue) }
+        val url = if (source == "superjob") initial.substringBefore('?').substringBefore('#') else initial
+        val key = Sites.byKey(source)?.link?.find(url)?.groupValues?.getOrNull(1)
+        val id = if (source == "hh") Regex("/vacancy/([0-9]+)").find(url)?.groupValues?.get(1) ?: "hh:${url.hashCode()}"
+            else "$source:${key ?: url.hashCode()}"
+        val st = Db(ctx).use { db ->
+            if (db.status(id) in setOf("applied", "needs_review")) return "Попытка уже записана. Проверьте отклик на сайте."
+            val letter = letterFor(ctx, llm, title, "", text, lang)
+            val goal = AgentGoal(title, "", letter, lang)
+            if (a.currentUrl() != initial) return "Страница сменилась во время подготовки письма. Отклик остановлен."
+            db.beginAttempt(id, title, "", url, url, lang, source, letter)
+            val outcome = a.attempt(source) {
+                if (source == "superjob") a.superJobApply(goal, needConfirm(ctx, source), initial)
+                else a.runGoal(goal, needConfirm(ctx, source), hh = source == "hh", geek = source == "geekjob")
+            }
+            val result = if (a.reviewReason.isNotEmpty()) "needs_review" else statusOf(outcome)
+            db.finishAttempt(id, result, a.reviewReason.ifEmpty { a.superJobIssue })
+            result
+        }
         val msg = "Готово: ${Db.STATUS_RU[st]} — $title (${Timing.dur(Timing.end(ctx, st == "applied"))})"
         status.value = "$msg. Можно открыть следующую вакансию и снова нажать «Старт»."
         return msg
@@ -287,11 +298,13 @@ object AgentEngine {
     private suspend fun runSite(ctx: Context, a: BrowserAgent, llm: Llm, def: SiteDef): String = Db(ctx).use { db ->
         val limit = Sites.limit(ctx, def).coerceAtLeast(1)
         val dailyCap = Prefs.int(ctx, "site_daily_limit").coerceAtLeast(1)
-        val include = Prefs.list(ctx, "title_include")
-        val exclude = Prefs.list(ctx, "title_exclude")
+        val prefix = if (def.key == "superjob") "sj_" else ""
+        val include = Prefs.list(ctx, prefix + "title_include")
+        val exclude = Prefs.list(ctx, prefix + "title_exclude")
         val maxPages = if (def.paged) Prefs.int(ctx, "max_pages").coerceIn(1, 40) else 1
         var done = 0
         val sj = def.key == "superjob"
+        val filter = SiteFilter(include, exclude, Prefs.int(ctx, "sj_reviews").coerceIn(0, 50), sj)
         var attempts = 0
         fun logSj(message: String) { if (sj) DailyLog.event(ctx, "superjob", message) }
         RunLog.add(ctx, "Агент ${def.name}: старт, лимит $limit (в сутки $dailyCap)")
@@ -323,7 +336,10 @@ object AgentEngine {
                 }
                 val unique = links.filter { !it.applied && handled.add(it.id) }
                 val unseen = unique.filter { !db.seenOnSite(def.key, it.id) }
-                val fresh = unseen.filter { it.title.isBlank() || Text.titleOk(it.title, include, exclude) }
+                val fresh = unseen.filter {
+                    db.passes("${def.key}:${it.id}", it.title, it.url, def.key,
+                        filter.reject(it.id, it.title, query.isNotBlank() && titleMatches(it.title, query), listing = true))
+                }.sortedBy { filter.borderline(it.id) }
                 if (sj) {
                     val prev = links.count { it.applied }
                     logSj("Стр. ${page+1} · всего ${links.size} · откликались $prev · повторы ${links.size-prev-unique.size} · в истории ${unique.size-unseen.size} · фильтр названия ${unseen.size-fresh.size} · новых ${fresh.size}")
@@ -349,17 +365,25 @@ object AgentEngine {
                     }
                     val job = a.siteJob(def, v)
                     if (job == null) {
+                        db.passes(id, v.title, v.url, def.key, "Не удалось подтвердить карточку вакансии")
                         RunLog.add(ctx, "${def.name}: не удалось подтвердить карточку «${v.title}». Проверьте вход на сайт.")
                         Timing.end(ctx, false)
                         continue
                     }
                     val (title, company, desc) = job
-                    if (if (def.key == "superjob") a.call("window.__ag.sjStage()") == "sent" else a.pageApplied()) { db.markAppliedElsewhere(id, title, v.url, def.key); continue }
-                    if (!Text.titleOk(title, if (!def.strict && v.title.isBlank()) emptyList() else include, exclude)) {
-                        db.record(id, title, company, v.url, v.url, "", "skipped", def.key, error = "не подходит по названию"); continue
+                    val alreadyApplied = when (def.key) {
+                        "superjob" -> a.call("window.__ag.sjStage()") == "sent"
+                        "geekjob" -> a.call("window.__ag.geekStage()") == "sent"
+                        else -> a.pageApplied()
                     }
+                    if (alreadyApplied) { db.markAppliedElsewhere(id, title, v.url, def.key); continue }
+                    val rejected = if (!sj && !def.strict && v.title.isBlank()) Text.titleRejection(title, emptyList(), exclude)
+                        else filter.reject(v.id, title, query.isNotBlank() && titleMatches(title, query))
+                    if (!db.passes(id, title, v.url, def.key, rejected)) continue
+                    val borderline = filter.borderline(v.id)
+                    if (borderline) logSj("#${v.id} · проверяю спорное название по описанию")
                     if (Text.isCvHeavy(desc)) { db.record(id, title, company, v.url, "", "", "skipped", def.key, error = "computer vision"); continue }
-                    if (!fits(ctx, llm, db, id, title, company, v.url, desc, def.key)) {
+                    if (!fits(ctx, llm, db, id, title, company, v.url, desc, def.key, borderline)) {
                         logSj("#${v.id} · не прошла проверку соответствия")
                         continue
                     }
@@ -372,16 +396,22 @@ object AgentEngine {
                         logSj("#${v.id} · не удалось подготовить письмо")
                         RunLog.add(ctx, "  ! письмо не сгенерировано: ${e.message}"); continue
                     }
-                    if (def.strict && !def.accepts(a.currentUrl(), v.id)) continue
+                    if ((def.strict || sj || def.key == "geekjob") && !def.accepts(a.currentUrl(), v.id)) {
+                        db.passes(id, title, v.url, def.key, "Адрес вакансии изменился перед откликом")
+                        continue
+                    }
                     val goal = AgentGoal(title, company, letter, lang, def.english)
                     attempts++
                     logSj("#${v.id} · начинаю отклик")
-                    val outcome = if (def.key == "superjob") a.superJobApply(goal, needConfirm(ctx, def.key), v.url)
-                        else a.runGoal(goal, needConfirm(ctx, def.key))
+                    db.beginAttempt(id, title, company, v.url, v.url, lang, def.key, letter)
+                    val outcome = a.attempt(def.key) {
+                        if (sj) a.superJobApply(goal, needConfirm(ctx, def.key), v.url)
+                        else a.runGoal(goal, needConfirm(ctx, def.key), geek = def.key == "geekjob")
+                    }
                     val uncertain = def.strict && statusOf(outcome) == "applied" && !a.pageApplied()
-                    val st = if (uncertain) "manual" else statusOf(outcome)
-                    db.record(id, title, company, v.url, v.url, lang, st, def.key, letter,
-                        if (def.key == "superjob" && a.superJobIssue.isNotEmpty()) a.superJobIssue
+                    val st = if (a.reviewReason.isNotEmpty()) "needs_review" else if (uncertain) "manual" else statusOf(outcome)
+                    db.finishAttempt(id, st, if (a.reviewReason.isNotEmpty()) a.reviewReason
+                        else if (def.key == "superjob" && a.superJobIssue.isNotEmpty()) a.superJobIssue
                         else if (uncertain || (def.key == "superjob" && st == "manual")) "Нет подтверждения отправки. Проверьте отклик на сайте." else "")
                     logSj("#${v.id} · результат $st")
                     val ms = Timing.end(ctx, st == "applied")
@@ -447,8 +477,10 @@ object AgentEngine {
                 }
                 if (list.isEmpty()) break
                 val fresh = list.filter {
-                    !it.junior && (titleMatches(it.title, query) || Text.titleOk(it.title, include, emptyList())) &&
-                        Text.titleOk(it.title, emptyList(), exclude) && !db.seen("habr:${it.id}")
+                    val id = "habr:${it.id}"
+                    !db.seen(id) && db.passes(id, it.title, it.url, "habr_agent",
+                        if (it.junior) "Начальная позиция или стажировка"
+                        else Text.titleRejection(it.title, if (titleMatches(it.title, query)) emptyList() else include, exclude))
                 }
                 Timing.listing(ctx, "habr_agent", list.filter { !db.seen("habr:${it.id}") }.map { it.id to (it in fresh) })
                 RunLog.add(ctx, "Хабр «$query», стр. ${page + 1}/$totalPages: вакансий ${list.size}, новых подходящих ${fresh.size}")
@@ -468,9 +500,14 @@ object AgentEngine {
                     val letter = try { letterFor(ctx, llm, v.title, company, desc, lang) } catch (e: StopSessionException) { throw e } catch (e: Exception) {
                         RunLog.add(ctx, "  ! письмо не сгенерировано: ${e.message}"); continue
                     }
-                    val (outcome, note) = a.habrApply(AgentGoal(v.title, company, letter, lang), needConfirm(ctx, "habr"))
-                    val st = if (outcome == Outcome.FAILED && note.isNotBlank()) "skipped" else statusOf(outcome)
-                    db.record(id, v.title, company, v.url, v.url, lang, st, "habr_agent", letter, note)
+                    db.beginAttempt(id, v.title, company, v.url, v.url, lang, "habr_agent", letter)
+                    var note = ""
+                    val outcome = a.attempt("habr") {
+                        a.habrApply(AgentGoal(v.title, company, letter, lang), needConfirm(ctx, "habr")).also { note = it.second }.first
+                    }
+                    val st = if (a.reviewReason.isNotEmpty()) "needs_review"
+                        else if (outcome == Outcome.FAILED && note.isNotBlank()) "skipped" else statusOf(outcome)
+                    db.finishAttempt(id, st, a.reviewReason.ifEmpty { note })
                     val ms = Timing.end(ctx, st == "applied" && note.isBlank())
                     RunLog.add(ctx, "• [Хабр] [$lang] ${v.title} — $company → ${Db.STATUS_RU[st]}${if (note.isNotBlank()) " ($note)" else ""} (${Timing.dur(ms)})")
                     if (st == "applied" && note.isBlank()) { done++; pause(ctx) }
@@ -513,14 +550,16 @@ object AgentEngine {
 
         fun alreadySent(v: BrowserAgent.HhVacancy, url: String) {
             val id = "li:${v.id}"
-            if (db.status(id) == "needs_review") db.setStatus(id, "applied")
-            else db.markAppliedElsewhere(id, v.title, url, "linkedin_agent")
+            db.markAppliedElsewhere(id, v.title, url, "linkedin_agent")
         }
 
         suspend fun applyAll(list: List<BrowserAgent.HhVacancy>, label: String) {
             list.filter { it.applied }.forEach { alreadySent(it, "https://www.linkedin.com/jobs/view/${it.id}/") }
             val unseen = list.filter { !it.applied && it.id !in handled && !db.seen("li:${it.id}") }
-            val fresh = unseen.filter { Text.titleOk(it.title, include, exclude) }
+            val fresh = unseen.filter {
+                db.passes("li:${it.id}", it.title, "https://www.linkedin.com/jobs/view/${it.id}/",
+                    "linkedin_agent", Text.titleRejection(it.title, include, exclude))
+            }
             Timing.listing(ctx, "linkedin_agent", unseen.map { it.id to (it in fresh) })
             RunLog.add(ctx, "LinkedIn $label: вакансий ${list.size}, новых ${fresh.size}")
             for (v in fresh) {
@@ -557,7 +596,7 @@ object AgentEngine {
                     Timing.end(ctx, false)
                     continue
                 }
-                if (!Text.titleOk(title, include, exclude) || !fits(ctx, llm, db, id, title, company, url, desc, "linkedin_agent")) {
+                if (!db.passes(id, title, url, "linkedin_agent", Text.titleRejection(title, include, exclude)) || !fits(ctx, llm, db, id, title, company, url, desc, "linkedin_agent")) {
                     Timing.end(ctx, false)
                     continue
                 }
@@ -568,9 +607,12 @@ object AgentEngine {
                 }
                 val outcome = try {
                     if (!llm.economy) letter.get()
-                    a.liApply(v.id, AgentGoal(title, company, letter.text, lang), needConfirm(ctx, "linkedin"), letter) {
-                        db.record(id, title, company, url, url, lang, "needs_review", "linkedin_agent", letter.text)
-                    }
+                    a.watched {
+                        a.liApply(v.id, AgentGoal(title, company, letter.text, lang), needConfirm(ctx, "linkedin"), letter) {
+                            db.beginAttempt(id, title, company, url, url, lang, "linkedin_agent", letter.text)
+                        }
+                    } ?: if (withTimeoutOrNull(4500L) { a.call("window.__ag.liApplyState(${JSONObject.quote(v.id)})") } == "sent")
+                        BrowserAgent.LiApply.SENT else BrowserAgent.LiApply.PENDING
                 } catch (e: StopSessionException) { throw e }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) {
@@ -597,10 +639,12 @@ object AgentEngine {
                     BrowserAgent.LiApply.SKIPPED -> "manual"
                     else -> "failed"
                 }
-                db.record(id, title, company, url, url, lang, st, "linkedin_agent", letter.text)
+                val note = if (st == "needs_review") a.reviewReason.ifBlank { "Проверьте отправку в LinkedIn" } else ""
+                if (db.status(id) == "needs_review") db.finishAttempt(id, st, note)
+                else db.record(id, title, company, url, url, lang, st, "linkedin_agent", letter.text, note)
                 val ms = Timing.end(ctx, st == "applied")
                 RunLog.add(ctx, "• [LinkedIn] [$lang] $title — $company → ${Db.STATUS_RU[st]} (${Timing.dur(ms)})")
-                if (outcome == BrowserAgent.LiApply.PENDING) {
+                if (outcome == BrowserAgent.LiApply.PENDING && a.reviewReason.isEmpty()) {
                     stopReason = "LinkedIn не подтвердил отправку. Проверьте последнюю вакансию в журнале."
                     return
                 }
@@ -701,15 +745,16 @@ object AgentEngine {
                         return
                     }
                     DailyLog.event(ctx, logId, "Письмо подготовлено")
-                    val outcome = a.hhApply(AgentGoal(v.title, employer, letter, lang), needConfirm(ctx, "hh"))
-                    val st = statusOf(outcome)
+                    db.beginAttempt(v.id, v.title, employer, url, url, lang, "hh_site", letter)
+                    val outcome = a.attempt("hh") { a.hhApply(AgentGoal(v.title, employer, letter, lang), needConfirm(ctx, "hh")) }
+                    val st = if (a.reviewReason.isNotEmpty()) "needs_review" else statusOf(outcome)
                     DailyLog.event(ctx, logId, "Результат $st")
                     val note = when (outcome) {
                         Outcome.FAILED -> "Агент не завершил отклик"
                         Outcome.SKIPPED -> "Отклик пропущен при заполнении формы"
                         else -> ""
                     }
-                    db.record(v.id, v.title, employer, url, url, lang, st, "hh_site", letter, note)
+                    db.finishAttempt(v.id, st, a.reviewReason.ifEmpty { note })
                     val ms = Timing.end(ctx, st == "applied")
                     RunLog.add(ctx, "• [hh] [$lang] ${v.title} — $employer → ${Db.STATUS_RU[st]} (${Timing.dur(ms)})")
                     if (st == "applied") { done++; pause(ctx) }
@@ -740,7 +785,9 @@ object AgentEngine {
                         // Отмечены в выдаче как «Вы откликнулись» — не открываем, просто запоминаем
                         list.filter { it.applied }.forEach { db.markAppliedElsewhere(it.id, it.title, "https://hh.ru/vacancy/${it.id}", "hh_site") }
                         val fresh = list.filter {
-                            !it.applied && it.id !in handled && Text.titleOk(it.title, if (s.useInclude) include else emptyList(), exclude) && !db.seen(it.id)
+                            !it.applied && it.id !in handled && !db.seen(it.id) &&
+                                db.passes(it.id, it.title, "https://hh.ru/vacancy/${it.id}", "hh_site",
+                                    Text.titleRejection(it.title, if (s.useInclude) include else emptyList(), exclude))
                         }
                         Timing.listing(ctx, "hh_site", list.filter { !it.applied && !db.seen(it.id) }.map { it.id to (it in fresh) })
                         RunLog.add(ctx, "hh ${s.label}, стр. ${s.page + 1}: вакансий ${list.size}, новых подходящих ${fresh.size}")
@@ -791,17 +838,22 @@ object AgentEngine {
             Timing.begin(ctx, app.channel)
             status.value = "$src: «${app.title}» (откликов $done из $limit)"
             resumeLang = app.language.ifBlank { "ru" }
-            if (!Text.titleOk(app.title, emptyList(), Prefs.list(ctx, "title_exclude"))) {
-                db.setStatus(app.vacancyId, "skipped"); continue
+            val exclusions = if (app.channel == "superjob") "sj_title_exclude" else "title_exclude"
+            val rejection = Text.titleRejection(app.title, emptyList(), Prefs.list(ctx, exclusions))
+            if (rejection != null) {
+                db.record(app.vacancyId, app.title, app.employer, app.url, app.formUrl, app.language,
+                    "skipped", app.channel, app.letter, rejection)
+                continue
             }
             if (!a.open(app.formUrl)) { db.setStatus(app.vacancyId, "manual"); continue }
             val goal = AgentGoal(app.title, app.employer, app.letter, resumeLang)
-            val outcome = if (app.channel == "superjob") a.superJobApply(goal, needConfirm(ctx, app.channel), app.url)
-                else a.runGoal(goal, needConfirm(ctx, app.channel), hh = app.channel == "hh")
-            val st = statusOf(outcome)
-            if (app.channel == "superjob" && a.superJobIssue.isNotEmpty()) {
-                db.record(app.vacancyId, app.title, app.employer, app.url, app.formUrl, app.language, st, app.channel, app.letter, a.superJobIssue)
-            } else db.setStatus(app.vacancyId, st)
+            db.beginAttempt(app.vacancyId, app.title, app.employer, app.url, app.formUrl, app.language, app.channel, app.letter)
+            val outcome = a.attempt(app.channel) {
+                if (app.channel == "superjob") a.superJobApply(goal, needConfirm(ctx, app.channel), app.url)
+                else a.runGoal(goal, needConfirm(ctx, app.channel), hh = app.channel == "hh", geek = app.channel == "geekjob")
+            }
+            val st = if (a.reviewReason.isNotEmpty()) "needs_review" else statusOf(outcome)
+            db.finishAttempt(app.vacancyId, st, a.reviewReason.ifEmpty { if (app.channel == "superjob") a.superJobIssue else app.note })
             val ms = Timing.end(ctx, st == "applied")
             RunLog.add(ctx, "• [$src] ${app.title} → ${Db.STATUS_RU[st]} (${Timing.dur(ms)})")
             if (st == "applied") { done++; pause(ctx) }

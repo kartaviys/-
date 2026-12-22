@@ -30,7 +30,7 @@ class JournalActivity : ComponentActivity() {
     private val statuses = linkedMapOf(
         "Все статусы" to emptyList(),
         "Отправленные" to listOf("applied"),
-        "Проверить LinkedIn" to listOf("needs_review"),
+        "Проверить отправку" to listOf("needs_review"),
         "Пробные" to listOf("dry_run"),
         "Ждут анкету" to listOf("needs_browser"),
         "Пропущенные и ошибки" to listOf("manual", "skipped", "failed"),
@@ -166,7 +166,9 @@ class JournalActivity : ComponentActivity() {
             entries = result.entries
             list.adapter = ArrayAdapter(this@JournalActivity, android.R.layout.simple_list_item_1, entries.map { entry ->
                 val title = listOf(entry.title, entry.employer).filter(String::isNotBlank).joinToString(" — ")
-                "$title\n${entry.statusLabel()} · ${applicationSource(entry.channel)}\n${entry.createdAt}"
+                val detail = if (entry.status in setOf("skipped","needs_review") && entry.note.isNotBlank())
+                    "\n" + entry.note.take(180) else ""
+                "$title\n${entry.statusLabel()} · ${applicationSource(entry.channel)}$detail\n${entry.createdAt}"
             })
             summary.text = if (result.total == 0) "Записей по этим фильтрам нет"
                 else "Записи ${offset + 1}–${offset + entries.size} из ${result.total}"

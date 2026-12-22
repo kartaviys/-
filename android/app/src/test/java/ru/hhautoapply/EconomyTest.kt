@@ -16,6 +16,15 @@ class EconomyTest {
             error("Не ожидали обращения к модели")
     }
 
+    @Test fun borderlineNeverFallsBackToPro() {
+        val pro = fake("deepseek-v4-pro")
+        val flash = fake(DeepSeek.FLASH)
+        val local = fake("local")
+        assertEquals(listOf(local, flash), cheapSelection(local, flash, pro))
+        assertEquals(listOf(flash), cheapSelection(null, null, flash))
+        assertTrue(cheapSelection(null, null, pro).isEmpty())
+    }
+
     @Test fun routesOnlySimpleRequests() {
         val pro = fake("pro")
         val flash = fake("flash")

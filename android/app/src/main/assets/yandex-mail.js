@@ -133,10 +133,14 @@ function yandexMail(action, mail) {
   };
   const files = () => shown(form, '[class*="attach" i],[data-testid*="attach"],[class*="FileName"]')
     .filter(el => !body.contains(el)).map(el => labels(el).join(' ')).join(' ');
-  const signature = body.querySelector('.mail-signature,[data-signature],.compose-signature,[data-testid="signature"]');
+  // Отделяем только размеченную подпись в конце или стандартную строку Яндекс Почты.
+  // Произвольный текст после "--" может оказаться чужим черновиком.
+  const signature = body.querySelector('[data-signature]:not([data-signature=false]),[data-signature-id],[data-testid*="signature" i],.mail-signature,.mail-Signature,.compose-signature,.composeSignature,.signature,.yandex-signature');
+  const standard = /(?:^|\s)(?:--\s*)?(?:отправлено (?:из|с помощью) (?:приложения )?яндекс[. ]?почт[аы](?: для (?:android|iphone|ios))?|sent from yandex[. ]?mail(?: for (?:android|iphone|ios))?)[.!]?$/i;
   const bodyText = () => {
     const text = value(body), suffix = value(signature);
-    return suffix && text.endsWith(suffix) ? clean(text.slice(0, -suffix.length)) : text;
+    if (suffix && text.endsWith(suffix)) return clean(text.slice(0, -suffix.length).replace(/(?:^|\s)--\s*$/, ''));
+    return clean(text.replace(standard, ''));
   };
   if (action === 'address') {
     if (!to) return 'wait';
@@ -154,7 +158,9 @@ function yandexMail(action, mail) {
   if (value(subject) !== clean(mail.subject)) return 'wait';
   if (action === 'body') {
     if (bodyText()) return 'draft';
-    if (signature) {
+    if (body.tagName === 'TEXTAREA' && body.value.trim()) {
+      set(body,mail.text + '\n\n' + body.value);
+    } else if (signature || value(body)) {
       const doc = body.ownerDocument;
       body.focus();
       const selection = doc.getSelection();

@@ -53,8 +53,9 @@ class Runner(private val ctx: Context, private val dryRun: Boolean, private val 
                     val item = items.getJSONObject(i)
                     val id = item.getString("id")
                     val name = item.optString("name")
-                    if (id in found || item.optBoolean("archived")) continue
-                    if (!Text.titleOk(name, include, exclude) || db.seen(id)) continue
+                    if (id in found || db.seen(id)) continue
+                    if (!db.passes(id, name, item.optString("alternate_url"), "filter",
+                        if (item.optBoolean("archived")) "Вакансия в архиве" else Text.titleRejection(name, include, exclude))) continue
                     found[id] = name to item.optString("alternate_url")
                 }
                 if (page + 1 >= res.optInt("pages")) break
@@ -180,9 +181,10 @@ class Runner(private val ctx: Context, private val dryRun: Boolean, private val 
                 log("${src.name}: ошибка загрузки — ${e.message}"); continue
             }
             val fresh = posts.distinctBy { it.id }.filter { p ->
-                p.id.isNotBlank() && !p.junior &&
-                    Text.titleOk(p.filterText, include, emptyList()) && Text.titleOk(p.title, emptyList(), exclude) &&
-                    !db.seenOnSite(src.key, p.id) && !(dryRun && db.status("${src.key}:${p.id}") == "dry_run")
+                val id = "${src.key}:${p.id}"
+                p.id.isNotBlank() && !db.seenOnSite(src.key, p.id) && !(dryRun && db.status(id) == "dry_run") &&
+                    db.passes(id, p.title, p.url, src.key, if (p.junior) "Начальная позиция или стажировка"
+                        else Text.titleRejection(p.title, emptyList(), exclude) ?: Text.titleRejection(p.filterText, include, emptyList()))
             }
             log("${src.name}: найдено ${posts.size}, подходит ${fresh.size}")
             for (p in fresh) {

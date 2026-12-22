@@ -119,7 +119,13 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "applications.db", null, 5) {
 
     /** Отметить вакансию как уже откликнутую ранее (вне приложения), не трогая записи с письмом. */
     fun markAppliedElsewhere(vacancyId: String, title: String, url: String, channel: String) {
-        if (status(vacancyId) == "applied") return
+        when (status(vacancyId)) {
+            "applied" -> return
+            "needs_review" -> {
+                finishAttempt(vacancyId, "applied", "Сайт подтвердил отклик при повторной проверке")
+                return
+            }
+        }
         record(vacancyId, title, "", url, url, "", "applied", channel, error = "откликались ранее")
     }
 
@@ -132,8 +138,47 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "applications.db", null, 5) {
             put("form_url", formUrl); put("language", language); put("status", status); put("channel", channel)
             put("letter", letter); put("error", error); put("created_at", now())
         }
-        writableDatabase.insertWithOnConflict("applications", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+        check(writableDatabase.insertWithOnConflict("applications", null, v, SQLiteDatabase.CONFLICT_REPLACE) != -1L) {
+            "Не удалось сохранить попытку отклика"
+        }
     }
+
+    // Предварительный фильтр не блокирует повторный отбор после изменения настроек.
+    fun passes(id: String, title: String, url: String, channel: String, rejection: String?): Boolean {
+        if (rejection == null) return true
+        writableDatabase.execSQL(
+            """INSERT INTO application_journal ($applicationColumns)
+                SELECT ?, ?, '', ?, ?, '', 'skipped', ?, '', ?, ?
+                WHERE NOT EXISTS (SELECT 1 FROM application_journal WHERE vacancy_id = ?
+                    AND channel = ? AND status = 'skipped' AND error = ? AND created_at >= ?)""",
+            arrayOf(id, title, url, url, channel, now(), rejection, id, channel, rejection, today()))
+        return false
+    }
+
+    // Сохраняем письмо до первого действия в форме. При остановке процесса запись
+    // остаётся видимой в журнале, а seen() исключит автоматическую вторую попытку.
+    fun beginAttempt(id: String, title: String, company: String, url: String, form: String,
+                     language: String, channel: String, letter: String) {
+        record(id, title, company, url, form, language, "needs_review", channel, letter, unfinished)
+    }
+
+    fun finishAttempt(id: String, status: String, note: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val values = ContentValues().apply { put("status", status); put("error", note); put("created_at", now()) }
+            // При смене статуса journal_update добавит итоговую строку вместо временной.
+            if (status != "needs_review") db.delete("application_journal",
+                "rowid = (SELECT max(rowid) FROM application_journal WHERE vacancy_id = ?) AND status = 'needs_review' AND error = ?",
+                arrayOf(id, unfinished))
+            check(db.update("applications", values, "vacancy_id = ? AND status = 'needs_review'", arrayOf(id)) == 1)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private val unfinished = "Отклик начат. Если агент остановился, проверьте отправку на сайте."
 
     /** Обновить письмо/описание, ссылку и примечание, не меняя статус (контакты HR для ODS). */
     fun updateDetails(vacancyId: String, letter: String, formUrl: String, error: String) {
@@ -331,7 +376,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "applications.db", null, 5) {
             "applied" to "✅ Отклик отправлен",
             "dry_run" to "📝 Пробный (не отправлен)",
             "needs_browser" to "🧾 Ждёт анкету",
-            "needs_review" to "🔎 Проверьте отправку в LinkedIn",
+            "needs_review" to "🔎 Проверьте отправку",
             "manual" to "✋ Пропущен / вручную",
             "skipped" to "⏭ Пропущен",
             "failed" to "❌ Ошибка",

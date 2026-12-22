@@ -21,6 +21,11 @@ object Prefs {
             Field("agent_max_steps", "Максимум шагов на вакансию на остальных сайтах (5–40)", FieldType.NUMBER, "20"),
             Field("site_daily_limit", "Откликов в сутки на каждом из остальных сайтов (SuperJob, компании, США, ОАЭ, Европа)", FieldType.NUMBER, "30"),
         )),
+        Section("SuperJob — отбор вакансий", listOf(
+            Field("sj_title_include", "Подходящие названия (через запятую)", FieldType.MULTILINE),
+            Field("sj_title_exclude", "Всегда исключать по названию (через запятую)", FieldType.MULTILINE),
+            Field("sj_reviews", "Проверок спорных названий по описанию за запуск (0–50, только экономичная модель)", FieldType.NUMBER, "12"),
+        )),
         Section("Хабр Карьера — агент", listOf(
             Field("habr_queries", "Что искать на Хабр Карьере — по одной вакансии на строку (по названию)", FieldType.MULTILINE, default = listOf(
                 "data scientist", "ml engineer", "ml-инженер", "machine learning", "ai engineer", "nlp", "llm",
@@ -189,7 +194,8 @@ object Prefs {
     internal fun stepKey(hh: Boolean) = if (hh) "hh_max_steps" else "agent_max_steps"
     fun sp(ctx: Context): SharedPreferences = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
-    fun get(ctx: Context, key: String): String = sp(ctx).getString(key, null) ?: defaults[key].orEmpty()
+    fun get(ctx: Context, key: String): String = sp(ctx).getString(key, null)
+        ?: if (key.startsWith("sj_title_")) get(ctx, key.removePrefix("sj_")) else defaults[key].orEmpty()
     fun coverLetterTemplate(ctx: Context, language: String): String =
         get(ctx, if (language == "en") "cover_letter_template_en" else "cover_letter_template_ru")
     fun bool(ctx: Context, key: String): Boolean = get(ctx, key) == "true"
@@ -238,6 +244,9 @@ object Prefs {
             e.putString("mig_v3", "done")
         }
         e.apply()
+        for (key in listOf("title_include", "title_exclude")) {
+            if (!sp(ctx).contains("sj_$key")) set(ctx, "sj_$key", get(ctx, key))
+        }
     }
 
     fun profileJson(ctx: Context): String {

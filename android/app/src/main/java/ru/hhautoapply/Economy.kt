@@ -40,6 +40,9 @@ object DeepSeek {
 }
 
 /** Локальная модель получает только отбор. Порядок основных провайдеров сохраняется. */
+internal fun cheapSelection(local: Provider?, flash: Provider?, main: Provider?) =
+    listOfNotNull(local, flash ?: main?.takeIf { it.name == DeepSeek.FLASH }).distinct()
+
 internal fun route(task: Task, order: List<Provider>, deepseek: Provider?, flash: Provider?, local: Provider?): List<Provider> {
     if (task != Task.FIT && task != Task.LINKS) return order
     val routed = mutableListOf<Provider>()

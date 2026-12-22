@@ -72,6 +72,34 @@ const agent = asset('agent.js'), mail = asset('yandex-mail.js');
     const message = {to:'hr@example.org',subject:'ML',text:'Hello!\n\n'+job,files:['CV EN.pdf','резюме RU.pdf']};
     const step = action => p.evaluate('('+mail+')("'+action+'",'+JSON.stringify(message)+')');
     const form = '<div class="ComposePopup"><div class="composeYabbles"><input class="composeYabbles__input"></div><input name="subject"><div class="composeWysiwyg" contenteditable="true" style="min-height:30px"></div><input type="file" multiple><div class="Attachments"></div><button>Отправить</button></div>';
+    for (const [html, suffix] of [
+      ['<div>--</div><div class="mail-Signature">Моя подпись</div>', 'Моя подпись'],
+      ['<div data-signature-id="7">Моя подпись</div>', 'Моя подпись'],
+      ['--<br>Отправлено из Яндекс Почты для Android', 'Яндекс Почты'],
+      ['Sent from Yandex.Mail', 'Yandex.Mail']
+    ]) {
+      await open('https://mail.yandex.ru/', form);
+      await p.locator('.composeWysiwyg').evaluate((el,v)=>el.innerHTML=v,html);
+      assert.equal(await step('address'),'entered');
+      assert.equal(await step('subject'),'entered');
+      assert.equal(await step('body'),'filled');
+      assert.equal(await step('check'),'ready');
+      assert.ok((await p.locator('.composeWysiwyg').innerText()).includes(suffix));
+      assert.equal(await step('body'),'draft');
+    }
+    await open('https://mail.yandex.ru/', form.replace(/<div class="composeWysiwyg".*?<\/div>/,
+        '<textarea name="body">Отправлено из Яндекс.Почты</textarea>'));
+    for (const action of ['address','subject','body','check']) {
+      assert.equal(await step(action), ({body:'filled',check:'ready'})[action] || 'entered');
+    }
+    assert.ok((await p.locator('textarea').inputValue()).endsWith('Отправлено из Яндекс.Почты'));
+    for (const html of ['Личное письмо<div data-signature-id="7">Подпись</div>',
+      'Личное письмо<br>Отправлено из Яндекс Почты', 'С уважением, пользователь', '--<br>Личное письмо']) {
+      await open('https://mail.yandex.ru/',form);
+      await p.locator('.composeWysiwyg').evaluate((el,v)=>el.innerHTML=v,html);
+      assert.equal(await step('address'),'draft');
+      assert.equal(await p.locator('.composeWysiwyg').innerHTML(),html);
+    }
     await open('https://mail.yandex.ru.fake.test/',form);
     assert.equal(await step('fill'),'login');
     await open('https://mail.yandex.ru/','<button>Написать</button>');

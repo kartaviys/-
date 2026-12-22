@@ -187,7 +187,7 @@ class Llm(private val ctx: Context, private val log: (String) -> Unit) {
 
     val claude: ClaudeProvider? get() = providers.filterIsInstance<ClaudeProvider>().firstOrNull()
 
-    fun complete(system: String, user: String, wantJson: Boolean = false, maxTokens: Long = 4000, task: Task = Task.FORM): String {
+    fun complete(system: String, user: String, wantJson: Boolean = false, maxTokens: Long = 4000, task: Task = Task.FORM, cheapOnly: Boolean = false): String {
         // Кэшируем только решение отбора, никогда не повторяем действия браузера из кэша.
         val cacheKey = if (economy && task == Task.FIT) "$system\u0000$user" else null
         if (cacheKey != null) fits[cacheKey]?.let { return it }
@@ -195,7 +195,9 @@ class Llm(private val ctx: Context, private val log: (String) -> Unit) {
             val k = turn++ % providers.size
             providers.drop(k) + providers.take(k)
         } else providers
-        val order = route(task, base, deepseek, flash, cheapCustom)
+        val order = if (cheapOnly) cheapSelection(cheapCustom, flash, deepseek)
+            else route(task, base, deepseek, flash, cheapCustom)
+        if (order.isEmpty()) throw LlmException("Нет доступной экономичной модели")
         val budget = Prefs.get(ctx, "daily_budget").replace(',', '.').toDoubleOrNull() ?: 0.0
         var last: Exception? = null
         var accessErrors = 0
@@ -225,6 +227,7 @@ class Llm(private val ctx: Context, private val log: (String) -> Unit) {
                 }
                 return text.trim()
             } catch (e: Exception) {
+                if (Thread.currentThread().isInterrupted || e is InterruptedException) throw e
                 last = e
                 val m = e.message.orEmpty()
                 if (Regex("\\b(401|403)\\b").containsMatchIn(m) || m.contains("forbidden", true) || m.contains("authentication", true)) accessErrors++
@@ -244,8 +247,8 @@ class Llm(private val ctx: Context, private val log: (String) -> Unit) {
         throw LlmException("Все провайдеры упали: ${last?.message}")
     }
 
-    fun completeJson(system: String, user: String, maxTokens: Long = 4000, task: Task = Task.FORM): JSONObject =
-        parseJson(complete(system, "$user\n\nОтветь только JSON-объектом.", true, maxTokens, task))
+    fun completeJson(system: String, user: String, maxTokens: Long = 4000, task: Task = Task.FORM, cheapOnly: Boolean = false): JSONObject =
+        parseJson(complete(system, "$user\n\nОтветь только JSON-объектом.", true, maxTokens, task, cheapOnly))
 
     fun report(): String = if (usage.isEmpty()) "LLM не вызывался" else usage.entries.joinToString("\n") { (n, u) ->
         "$n: ${u[0].toLong()} вх. / ${u[1].toLong()} вых. токенов ≈ $" + String.format("%.4f", u[2])

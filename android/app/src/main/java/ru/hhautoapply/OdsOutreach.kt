@@ -178,16 +178,18 @@ object OdsOutreach {
                 var reserved = false
                 var previousState = OdsState.PENDING
                 Timing.begin(ctx, "ods_tg")
-                val result = browser.tgPrepare(handle, text(v), attachments.isNotEmpty(), v.url, sendNow, task.verifyOnly) { peer, already ->
-                    val keys = group.keys + "tg-peer:$peer"
-                    reserved = !already && db.reserveOds(keys, task.claim, "telegram")
-                    if (!reserved) {
-                        val states = db.odsHistory()
-                        previousState = if (already) OdsState.SENT else historyState(keys.mapNotNull { states[it] }) ?: OdsState.PENDING
-                        db.rememberOds(keys, task.claim, previousState)
+                val result = browser.watched {
+                    browser.tgPrepare(handle, text(v), attachments.isNotEmpty(), v.url, sendNow, task.verifyOnly) { peer, already ->
+                        val keys = group.keys + "tg-peer:$peer"
+                        reserved = !already && db.reserveOds(keys, task.claim, "telegram")
+                        if (!reserved) {
+                            val states = db.odsHistory()
+                            previousState = if (already) OdsState.SENT else historyState(keys.mapNotNull { states[it] }) ?: OdsState.PENDING
+                            db.rememberOds(keys, task.claim, previousState)
+                        }
+                        reserved
                     }
-                    reserved
-                }
+                } ?: BrowserAgent.TgResult.UNCONFIRMED
                 val successful = result == BrowserAgent.TgResult.SENT || result == BrowserAgent.TgResult.DRAFT
                 val report = when (result) {
                     BrowserAgent.TgResult.SENT, BrowserAgent.TgResult.DRAFT -> {
@@ -245,10 +247,12 @@ object OdsOutreach {
                     val v = recipient.vacancy
                     if (!task.verifyOnly && !confirm("$action $address по вакансии «${v.title}»?")) continue
                     Timing.begin(ctx, "ods_tg")
-                    val result = mail.prepare(address, "Отклик на вакансию «${v.title}»", text(v),
-                        attachments.map { it.name }, sendNow, task.verifyOnly) {
-                        db.reserveOds(task.group.keys, task.claim, "email")
-                    }
+                    val result = browser.watched {
+                        mail.prepare(address, "Отклик на вакансию «${v.title}»", text(v),
+                            attachments.map { it.name }, sendNow, task.verifyOnly) {
+                            db.reserveOds(task.group.keys, task.claim, "email")
+                        }
+                    } ?: YandexMail.Result.UNCONFIRMED
                     val report = when (result) {
                         YandexMail.Result.SENT, YandexMail.Result.DRAFT, YandexMail.Result.DRAFT_TEXT -> {
                             finish(task, v, "email", result != YandexMail.Result.SENT, result == YandexMail.Result.DRAFT_TEXT)
@@ -260,11 +264,11 @@ object OdsOutreach {
                         }
                         YandexMail.Result.UNCONFIRMED -> {
                             unconfirmed(task)
-                            mailIssue = mail.issue
+                            mailIssue = browser.reviewReason.ifEmpty { mail.issue }
                             mailIssue
                         }
                         YandexMail.Result.UNAVAILABLE, YandexMail.Result.NO_LOGIN -> {
-                            mailIssue = mail.issue
+                            mailIssue = browser.reviewReason.ifEmpty { mail.issue }
                             if (!task.verifyOnly) db.markOds(v.vacancyId, "контакты: $mailIssue")
                             mailIssue
                         }
