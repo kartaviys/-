@@ -174,6 +174,7 @@ class BrowserAgent(
     private fun describe(e: JSONObject?) = e?.let { (it.optString("text").ifBlank { it.optString("qa") }).take(50) }.orEmpty()
 
     internal val sjPage = SuperJobPage()
+    private var sjConfirmed = false
     var superJobIssue = ""
         private set
 
@@ -181,6 +182,8 @@ class BrowserAgent(
         val url = currentUrl()
         val code = sjPage.code(url)
         val state = if (code != null) "unavailable" else call("window.__ag.sjStage()")
+        // Уведомление об отправке может исчезнуть до повторной проверки.
+        if (state == "sent") sjConfirmed = true
         if (state == "unavailable" && superJobIssue.isEmpty()) {
             val host = EmployerSites.host(url).orEmpty()
             superJobIssue = "Страница вакансии или анкеты недоступна" + (code?.let { " · HTTP $it" } ?: "")
@@ -220,8 +223,10 @@ class BrowserAgent(
 
     suspend fun superJobApply(g: AgentGoal, confirmSubmit: Boolean, job: String): Outcome {
         superJobIssue = ""
+        sjConfirmed = false
         val outcome = runGoal(g, confirmSubmit, superJobUrl = job)
         if (outcome != Outcome.DONE && outcome != Outcome.HUMAN_DONE) return outcome
+        if (sjConfirmed) return Outcome.DONE
         repeat(5) {
             if (sjState() == "sent") return Outcome.DONE
             delay(700)
@@ -387,9 +392,11 @@ class BrowserAgent(
                                 continue
                             }
                         }
-                        if (!followed && stage == "page") {
+                        if (!followed && pageId != null) {
                             val external = call("window.__ag.sjExternal()")
                             if (EmployerSites.host(external) != null) {
+                                if (confirmSubmit && !confirm("Открыть анкету работодателя для «${g.title}»?")) return Outcome.SKIPPED
+                                trace("Переход по ссылке на анкету работодателя")
                                 followed = true
                                 if (!open(external)) return Outcome.SKIPPED
                                 continue
@@ -404,7 +411,7 @@ class BrowserAgent(
                 continue
             }
             if (!g.international) call("window.__ag.fillSalary(${q(salary)})")
-            val snap = try { JSONObject(call("window.__ag.snapshot()")) } catch (e: Exception) {
+            val snap = try { JSONObject(call(if (sj) "window.__ag.sjSnapshot()" else "window.__ag.snapshot()")) } catch (e: Exception) {
                 trace("Шаг $step · снимок без данных, жду страницу")
                 delay(2000); continue
             }
@@ -412,7 +419,9 @@ class BrowserAgent(
                 when (sjState()) {
                     "auth" -> continue
                     "unavailable" -> return Outcome.SKIPPED
+                    "sent" -> return Outcome.DONE
                 }
+                if (!snap.has("elements")) { delay(500); continue }
                 snap.put("url", snap.optString("url").substringBefore('?').substringBefore('#'))
                 val controls = snap.optJSONArray("elements")
                 if (controls != null) for (i in 0 until controls.length()) {
@@ -421,7 +430,7 @@ class BrowserAgent(
                     if (field.has("value")) field.put("value", if (field.optString("value").isBlank()) "" else "(заполнено)")
                 }
             }
-            val stage = if (hh) hhState() else "form"
+            val stage = if (hh) hhState() else if (sj && snap.optBoolean("dialog")) "dialog" else "form"
             trace("Шаг $step/$maxSteps · $stage · элементов ${snap.optJSONArray("elements")?.length()} · жду модель")
             val d = try {
                 withContext(Dispatchers.IO) { llm().completeJson(systemPrompt(resumeTitle, g.international), userPrompt(g, snap, history), 1500) }
@@ -451,6 +460,15 @@ class BrowserAgent(
                     else -> return Outcome.SKIPPED
                 }
             }
+            val sjControl = if (sj && action in setOf("click", "type", "select")) {
+                if (el == null || elementId.isBlank()) continue
+                val current = call("window.__ag.sjTarget(${q(id)},${snap.optBoolean("dialog")})")
+                if (current !in setOf("ready", "submit")) {
+                    trace("Элемент изменился, читаю форму заново")
+                    continue
+                }
+                current
+            } else ""
             if (progress.repeated(snap, action, el, text)) {
                 trace("Стоп · одно и то же действие без прогресса · $stage · $actionLog $qa")
                 if (sj && action == "click" && !manualTransition) {
@@ -478,12 +496,12 @@ class BrowserAgent(
                     return Outcome.HUMAN_DONE
                 }
                 "click" -> {
-                    if (confirmSubmit && submitRe.containsMatchIn(el?.optString("text").orEmpty())) {
+                    if (confirmSubmit && (sjControl == "submit" || submitRe.containsMatchIn(el?.optString("text").orEmpty()))) {
                         if (!confirm("Агент хочет нажать «${describe(el)}» и отправить отклик на «${g.title}». Отправить?")) {
                             return Outcome.SKIPPED
                         }
                     }
-                    if ((hh || sj) && (qa.contains("submit") || Regex("^(отправить|submit|send)",RegexOption.IGNORE_CASE).containsMatchIn(el?.optString("text").orEmpty()))) {
+                    if ((hh || sj) && (sjControl == "submit" || qa.contains("submit") || Regex("^(отправить|submit|send)",RegexOption.IGNORE_CASE).containsMatchIn(el?.optString("text").orEmpty()))) {
                         val key = currentUrl().substringBefore('?') + "|" + qa + "|" + describe(el)
                         if (!submitted.add(key)) {
                             trace("Стоп · повторное нажатие отправки предотвращено")
@@ -504,7 +522,19 @@ class BrowserAgent(
                         trace("Повторный цикл перехода заблокирован")
                         return Outcome.SKIPPED
                     }
+                    if (sj && call("window.__ag.sjTarget(${q(id)},${snap.optBoolean("dialog")})") != sjControl) continue
                     val clicked = call("window.__ag.click(${q(id)}, ${sj || external})")
+                    if (sjControl == "submit" && clicked == "ok") {
+                        trace("Нажата отправка, проверяю подтверждение")
+                        repeat(12) {
+                            delay(500)
+                            when (sjState()) {
+                                "sent" -> return Outcome.DONE
+                                "unavailable" -> return Outcome.SKIPPED
+                            }
+                        }
+                        trace("За 6 с подтверждение не появилось")
+                    }
                     if (portal && clicked == "ok" && (external || call("window.__ag.portalButton(${q(id)})") == "busy")) {
                         if (!awaitPortal(url, id, external)) return Outcome.SKIPPED
                     }

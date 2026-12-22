@@ -291,6 +291,9 @@ object AgentEngine {
         val exclude = Prefs.list(ctx, "title_exclude")
         val maxPages = if (def.paged) Prefs.int(ctx, "max_pages").coerceIn(1, 40) else 1
         var done = 0
+        val sj = def.key == "superjob"
+        var attempts = 0
+        fun logSj(message: String) { if (sj) DailyLog.event(ctx, "superjob", message) }
         RunLog.add(ctx, "Агент ${def.name}: старт, лимит $limit (в сутки $dailyCap)")
         fun capReached(): Boolean {
             if (done >= limit) return true
@@ -304,8 +307,13 @@ object AgentEngine {
             for (page in 0 until maxPages) {
                 coroutineContext.ensureActive()
                 if (capReached()) break@queries
-                val links = a.siteSearch(def, query, page, llm) ?: break@queries
+                val links = a.siteSearch(def, query, page, llm)
+                if (links == null) {
+                    logSj("Поиск прерван · не удалось загрузить страницу или завершить проверку")
+                    break@queries
+                }
                 if (links.isEmpty()) {
+                    logSj("Страница ${page+1} · ссылки на вакансии не найдены")
                     if (page == 0) RunLog.add(ctx, "${def.name}: нет карточек по запросу «$query». Проверьте вход и фильтры.")
                     break
                 }
@@ -313,14 +321,20 @@ object AgentEngine {
                 links.filter { it.applied }.forEach {
                     db.markAppliedElsewhere("${def.key}:${it.id}", it.title, it.url, def.key)
                 }
-                val unseen = links.filter { !it.applied && handled.add(it.id) && !db.seenOnSite(def.key, it.id) }
+                val unique = links.filter { !it.applied && handled.add(it.id) }
+                val unseen = unique.filter { !db.seenOnSite(def.key, it.id) }
                 val fresh = unseen.filter { it.title.isBlank() || Text.titleOk(it.title, include, exclude) }
+                if (sj) {
+                    val prev = links.count { it.applied }
+                    logSj("Стр. ${page+1} · всего ${links.size} · откликались $prev · повторы ${links.size-prev-unique.size} · в истории ${unique.size-unseen.size} · фильтр названия ${unseen.size-fresh.size} · новых ${fresh.size}")
+                }
                 Timing.listing(ctx, def.key, unseen.map { it.id to (it in fresh) })
                 RunLog.add(ctx, "${def.name} ${if (query.isBlank()) "лента" else "«$query»"}, стр. ${page + 1}: вакансий ${links.size}, новых подходящих ${fresh.size}")
                 for (v in fresh) {
                     coroutineContext.ensureActive()
                     if (capReached()) break@queries
                     val id = "${def.key}:${v.id}"
+                    logSj("Вакансия #${v.id} · проверка карточки")
                     Timing.begin(ctx, def.key)
                     status.value = "${def.name}: «${v.title.ifBlank { "вакансия" }}» (откликов $done из $limit)"
                     if (!a.open(v.url)) { db.record(id, v.title, "", v.url, v.url, "", "manual", def.key, error = "не открылась"); continue }
@@ -345,17 +359,23 @@ object AgentEngine {
                         db.record(id, title, company, v.url, v.url, "", "skipped", def.key, error = "не подходит по названию"); continue
                     }
                     if (Text.isCvHeavy(desc)) { db.record(id, title, company, v.url, "", "", "skipped", def.key, error = "computer vision"); continue }
-                    if (!fits(ctx, llm, db, id, title, company, v.url, desc, def.key)) continue
+                    if (!fits(ctx, llm, db, id, title, company, v.url, desc, def.key)) {
+                        logSj("#${v.id} · не прошла проверку соответствия")
+                        continue
+                    }
                     val lang = Text.detectLanguage("$title $desc").also { resumeLang = it }
                     status.value = "${def.name}: пишу письмо — «$title»"
                     val letter = try { letterFor(ctx, llm, title, company, desc, lang) }
                     catch (e: StopSessionException) { throw e }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) {
+                        logSj("#${v.id} · не удалось подготовить письмо")
                         RunLog.add(ctx, "  ! письмо не сгенерировано: ${e.message}"); continue
                     }
                     if (def.strict && !def.accepts(a.currentUrl(), v.id)) continue
                     val goal = AgentGoal(title, company, letter, lang, def.english)
+                    attempts++
+                    logSj("#${v.id} · начинаю отклик")
                     val outcome = if (def.key == "superjob") a.superJobApply(goal, needConfirm(ctx, def.key), v.url)
                         else a.runGoal(goal, needConfirm(ctx, def.key))
                     val uncertain = def.strict && statusOf(outcome) == "applied" && !a.pageApplied()
@@ -363,6 +383,7 @@ object AgentEngine {
                     db.record(id, title, company, v.url, v.url, lang, st, def.key, letter,
                         if (def.key == "superjob" && a.superJobIssue.isNotEmpty()) a.superJobIssue
                         else if (uncertain || (def.key == "superjob" && st == "manual")) "Нет подтверждения отправки. Проверьте отклик на сайте." else "")
+                    logSj("#${v.id} · результат $st")
                     val ms = Timing.end(ctx, st == "applied")
                     RunLog.add(ctx, "• [${def.name}] [$lang] $title → ${Db.STATUS_RU[st]} (${Timing.dur(ms)})")
                     if (uncertain) {
@@ -375,7 +396,9 @@ object AgentEngine {
                 }
             }
         }
-        val summary = "Агент ${def.name} закончил: откликов $done."
+        val summary = if (sj) "SuperJob · попыток $attempts · подтверждено откликов $done."
+            else "Агент ${def.name} закончил: откликов $done."
+        logSj(summary)
         RunLog.add(ctx, summary)
         status.value = "$summary Подробности — в «Журнале»."
         summary

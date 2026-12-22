@@ -141,6 +141,29 @@ window.__ag = (function () {
       const text = clean(root === document ? (document.body ? document.body.innerText : '') : root.innerText).slice(0, 2500);
       return JSON.stringify({ url: location.href, title: document.title, text, elements, scroll: Math.round(window.scrollY) });
     },
+    // В длинной карточке активная форма часто добавляется в конец body.
+    // За пределами открытого окна элементы страницы не должны попадать в список действий.
+    sjSnapshot() {
+      if (!['form','page'].includes(this.sjStage())) return '{}';
+      const dialogs = [...document.querySelectorAll('[role=dialog],dialog[open],[aria-modal=true]')].filter(vis);
+      const scope = dialogs.pop() || document;
+      const snap = JSON.parse(this.snapshot(scope));
+      snap.dialog = scope !== document;
+      return JSON.stringify(snap);
+    },
+    sjTarget(id, dialog) {
+      if (!/^e\d+$/.test(id)) return 'missing';
+      const node = el(id);
+      const top = [...document.querySelectorAll('[role=dialog],dialog[open],[aria-modal=true]')].filter(vis).pop();
+      if (!node || !!top !== dialog || (top && !top.contains(node)) || node.disabled ||
+          node.getAttribute('aria-disabled') === 'true' || (!vis(node) && node.type !== 'file')) return 'missing';
+      if (node.closest('aside,[class*="recommend" i],[data-qa*="similar" i]') ||
+          node.matches('input[type=password],input[autocomplete=one-time-code]')) return 'unsafe';
+      const title = clean(node.innerText || node.value || node.getAttribute('aria-label'));
+      const final = /^(?:отправить(?: отклик| резюме| заявку| анкету)?|подтвердить отклик|submit(?: application)?|send application)$/i.test(title) ||
+        (/^(откликнуться|apply|apply now)$/i.test(title) && !!(top || node.form || node.closest('form')));
+      return final ? 'submit' : 'ready';
+    },
     // Некоторые сайты отдают вместо HTTP 404 обычную HTML-страницу с описанием ошибки.
     sjUnavailable() {
       const root = document.querySelector('main,[role=main]') || document.body;
@@ -156,7 +179,7 @@ window.__ag = (function () {
     sjStage() {
       if (location.protocol !== 'https:') return 'unsafe';
       if (this.sjUnavailable()) return 'unavailable';
-      const modal = [...document.querySelectorAll('[role=dialog], dialog[open], [aria-modal=true]')].find(vis);
+      const modal = [...document.querySelectorAll('[role=dialog], dialog[open], [aria-modal=true]')].filter(vis).pop();
       const root = modal || document.querySelector('main') || document.body;
       if (!root) return 'wait';
       const visible = sel => [...root.querySelectorAll(sel)].filter(vis);
@@ -166,20 +189,26 @@ window.__ag = (function () {
       const authPath = /\/(login|sign-?in|sign-?up|register|registration|auth|account\/login)(?:[/?#]|$)/i.test(location.pathname);
       if (authField || authPath || gate.test(heading) && (modal || visible('input,form,button').length) ||
           /(?:для отклика|чтобы откликнуться|для продолжения).{0,50}(?:войдите|зарегистрируйтесь)/i.test(clean(root.innerText).slice(0,2000))) return 'auth';
-      const receipt = /(?:^|[.!]\s*)(?:ваш[ае]?\s+)?(?:вы (?:уже )?откликнулись|отклик (?:успешно )?отправлен|резюме (?:успешно )?(?:доставлено|отправлено)|отклик принят|заявка (?:отправлена|принята)|спасибо за (?:ваш )?отклик|thank you for applying|application (?:was |has been )?(?:successfully )?(?:received|submitted|sent)|already applied)(?:[.! ,]|$)/i;
-      const messages = [...document.querySelectorAll('[role=status],[role=alert],h1,h2,[data-qa*="response"],[class*="success" i],button')];
-      if (messages.some(e=> vis(e) && !e.closest('aside,footer,nav,[class*="recommend" i]') && receipt.test(clean(e.innerText))) ||
-          (clean(root.innerText).length<400 && receipt.test(clean(root.innerText)))) return 'sent';
+      const receipt = /(?:^|[.!]\s*)(?:ваш[ае]?\s+)?(?:вы (?:уже )?откликнулись|отклик (?:на вакансию )?(?:успешно )?отправлен|резюме (?:успешно )?(?:доставлено|отправлено)|отклик принят|(?:заявка|анкета) (?:успешно )?(?:отправлена|принята)|спасибо за (?:ваш )?отклик|thank you for applying|application (?:was |has been )?(?:successfully )?(?:received|submitted|sent)|already applied)(?:[.! ,]|$)/i;
+      const messages = [...document.querySelectorAll('[role=status],[role=alert],h1,h2,h3,[data-qa*="response"],[class*="success" i],button')];
+      const unrelated = 'aside,nav,[class*="recommend" i],[data-qa*="similar" i]';
+      const confirmed = text => receipt.test(text) && !/отправлен[ао]? (?:не |будет)|не отправлен|ошибка отправки/i.test(text);
+      if (messages.some(e=> vis(e) && !e.closest(unrelated) && confirmed(clean(e.innerText))) ||
+          (!root.querySelector(unrelated) && clean(root.innerText).length<400 && confirmed(clean(root.innerText)))) return 'sent';
       if (visible('form textarea,input[type=file],[role=dialog] input,input[name*=resume i],input[type=email]').length) return 'form';
       return 'page';
     },
     sjExternal() {
-      if (!/(^|\.)superjob\.ru$/i.test(location.hostname) || this.sjStage() !== 'page') return '';
-      const root = [...document.querySelectorAll('[role=dialog],dialog[open]')].find(vis) || document.querySelector('main') || document;
-      const urls = new Set([...root.querySelectorAll('a[href]')].filter(a => vis(a) &&
-        !a.closest('nav,aside,footer,[class*="recommend" i]') && a.protocol === 'https:' && !a.username && !a.password &&
-        !/(^|\.)superjob\.ru$/i.test(a.hostname) &&
-        /^(откликнуться|отправить резюме|перейти на сайт работодателя|продолжить на сайте работодателя|apply)(?: на сайте( работодателя| компании)?| now)?$/i.test(clean(a.innerText || a.title))).map(a=>a.href));
+      if (!/(^|\.)superjob\.ru$/i.test(location.hostname) || !['page','form'].includes(this.sjStage()) ||
+          !/^\/vakansii\/[^/]+-\d{6,}\.html$/i.test(location.pathname)) return '';
+      const root = [...document.querySelectorAll('[role=dialog],dialog[open],[aria-modal=true]')].filter(vis).pop() || document;
+      const urls = new Set([...root.querySelectorAll('a[href]')].filter(a => {
+        if (!vis(a) || a.closest('nav,aside,[class*="recommend" i],[data-qa*="similar" i]') ||
+            a.protocol !== 'https:' || a.username || a.password || /(^|\.)superjob\.ru$/i.test(a.hostname)) return false;
+        const label = clean(a.innerText || a.title || a.getAttribute('aria-label'));
+        if (/^(?:откликнуться на сайте(?: работодателя| компании)?|перейти на сайт работодателя|продолжить на сайте работодателя)$/i.test(label)) return true;
+        return !a.closest('footer,[role=contentinfo],form') && /^(откликнуться|отправить резюме|apply(?: now)?)$/i.test(label);
+      }).map(a=>a.href));
       return urls.size === 1 ? [...urls][0] : '';
     },
     // На мобильном SuperJob шапка, основной блок и подвал могут содержать одинаковую кнопку.
@@ -479,7 +508,24 @@ window.__ag = (function () {
         }
         seen.add(key);
         const card = a.closest('li, article, [class*="card" i], [class*="vacanc" i], [class*="job" i]');
-        const ct = card ? card.innerText.slice(0, 1500) : '';
+        let ct = card ? card.innerText.slice(0, 1500) : '';
+        if (/(^|\.)superjob\.ru$/i.test(location.hostname)) {
+          // .vacancies-list может оборачивать всю выдачу. Соседний отклик не относится к этой ссылке.
+          ct = '';
+          for (let node=a; node && node!==document.body && !node.matches('main,[role=main]'); node=node.parentElement) {
+            const others = [...node.querySelectorAll('a[href]')].some(link => {
+              const other = link.href.match(re);
+              return other && other[1] !== key;
+            });
+            if (others) break;
+            if ([...node.querySelectorAll('button,span,[role=status],[data-qa*="response"],div,p,a')].some(
+              el=>vis(el) && /^(?:вы (?:уже )?откликнулись|отклик отправлен)[.!]?$/i.test(clean(el.innerText)))) {
+              ct = 'Вы откликнулись';
+              break;
+            }
+            if (node.matches('article,li,[role=listitem]')) break;
+          }
+        }
         out.push({ key, id: m[1] || '', url: href.split('#')[0], title,
           applied: /Вы откликнулись|Отклик отправлен|^\s*Applied\s*$|Application sent|Already applied|You applied\b/im.test(ct) });
       }
