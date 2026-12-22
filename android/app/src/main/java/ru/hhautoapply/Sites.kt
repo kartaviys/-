@@ -61,7 +61,7 @@ object Sites {
             note = "Агент продолжит отклик на сайте работодателя. При регистрации дождётся вашего входа и вернётся к анкете."),
         SiteDef("geekjob", "GeekJob", G_RU, "https://geekjob.ru/login",
             { q, p -> "https://geekjob.ru/vacancies?qs=${e(q)}" + if (p > 0) "&page=${p + 1}" else "" }, true,
-            Regex("geekjob\\.ru/vacancy/([0-9a-f]{24})"), false, true),
+            Regex("^https://(?:www\\.)?geekjob\\.ru/vacancy/([0-9a-f]{24})(?:[/?#].*)?$"), false, true),
         SiteDef("rabota_ru", "Работа.ру", G_RU, "https://www.rabota.ru/auth/",
             { q, p -> "https://www.rabota.ru/vacancy/?query=${e(q)}" + if (p > 0) "&page=${p + 1}" else "" }, true,
             Regex("rabota\\.ru/vacancy/(\\d{5,})"), false, false),
@@ -169,8 +169,8 @@ object Sites {
     fun byKey(key: String) = all.firstOrNull { it.key == key }
 
     fun queries(ctx: Context, s: SiteDef): List<String> {
-        val saved = Prefs.sp(ctx).getString("q_${s.key}", null)?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }
-        return saved?.takeIf { it.isNotEmpty() } ?: if (s.noQuery) listOf("(вся лента)") else when {
+        val saved = Prefs.searchQueries(ctx, "q_${s.key}")
+        return saved.takeIf { it.isNotEmpty() } ?: if (s.noQuery) listOf("(вся лента)") else when {
             s.group == G_RU_CO -> COMPANY
             s.english -> EN
             else -> RU

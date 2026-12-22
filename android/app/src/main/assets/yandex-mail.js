@@ -2,7 +2,8 @@
 function yandexMail(action, mail) {
   if (!['https://mail.yandex.ru', 'https://mail.yandex.com'].includes(location.origin)) return 'login';
   const all = (root, selector) => Array.from(root.querySelectorAll(selector));
-  const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' &&
+    !el.closest('[hidden],[inert],[aria-hidden="true"]');
   const shown = (root, selector) => all(root, selector).filter(visible);
   const only = nodes => nodes.length === 1 ? nodes[0] : null;
   const clean = s => (s || '').replace(/[\u200b\ufeff]/g, '').replace(/\s+/g, ' ').trim();
@@ -14,10 +15,18 @@ function yandexMail(action, mail) {
   const notices = '[role="alert"],[role="status"],[class*="notification" i],[class*="toast" i],[class*="MessageSent"],[data-testid*="notification"]';
   const success = () => shown(document, notices)
     .some(el => /^(письмо (успешно )?отправлено|сообщение отправлено|message sent|email sent|your message has been sent)([.! ]|$)/i.test(value(el)));
-  const subjects = shown(document, 'input,textarea,[contenteditable=true][role=textbox]').filter(el =>
+  const inputs = shown(document, 'input,textarea,[contenteditable=true],[contenteditable=plaintext-only]').filter(el =>
+    !el.matches('[type=hidden],[type=button],[type=submit],[type=search],[type=checkbox],[type=radio],[type=file]') &&
+    !el.closest('[role=search],nav,aside,[class*="ComposeToolbar" i]') &&
+    !el.parentElement.closest('[contenteditable=true],[contenteditable=plaintext-only]'));
+  const namedSubjects = inputs.filter(el =>
     /^(subject|тема)(\s+(письма|сообщения|message))?[:*]?$/i.test(clean(el.name)) ||
-    [el.placeholder, el.getAttribute('aria-label'), el.getAttribute('data-placeholder')].some(s=>/^(тема|subject)(\s.*|:)?$/i.test(clean(s))) ||
-    el.closest('[data-testid*="subject" i],[data-qa*="subject" i],[class*="ComposeSubject" i]'));
+    [el.placeholder, el.getAttribute('aria-label'), el.getAttribute('data-placeholder')].some(s=>/^(тема|subject)(\s.*|:)?$/i.test(clean(s))));
+  const subjects = inputs.filter(el => {
+    if (namedSubjects.includes(el)) return true;
+    const box = el.closest('[data-testid*="subject" i],[data-qa*="subject" i],[class*="ComposeSubject" i]');
+    return box && !namedSubjects.some(s=>box.contains(s));
+  });
   const draftFolder = !!shown(document,'a[aria-current=page][href*="#drafts"]').length || /^#drafts?(?:$|[/?])/i.test(location.hash) || /\/drafts?(?:$|\/)/i.test(location.pathname);
   const draftLink = () => shown(document,'a[href],[role="link"],button').find(el =>
     (!el.href || el.origin === location.origin) && (/^#drafts?\/?$/i.test(el.hash) ||
@@ -36,8 +45,10 @@ function yandexMail(action, mail) {
     if (composing()) return 'occupied';
     if (shown(document,'[aria-busy="true"],[role="progressbar"],[data-testid="messages-loading"]').length) return 'wait';
     const selector = '.mail-MessageSnippet,.mail-MessageSnippet-Wrapper,.js-message-snippet,[data-mid],[data-testid="message-list-item"],[class~="MessageSnippet"],[data-testid*="message-snippet"],[data-testid="message-row"],[class*="MessageListItem"],[class*="MessageSnippet-Wrapper"],[role="row"],[data-message-id],a[href*="#drafts/"],a[href*="#compose/"]';
-    const rows = shown(document, selector).filter(row => !row.parentElement.closest(selector) &&
-      !row.closest('nav,[role="navigation"]') && !row.querySelector('[role="columnheader"]') && value(row));
+    const rows = shown(document, selector + ',[role="listitem"],.ns-view-messages-item,[class*="MessageRow" i]').filter(row => !row.parentElement.closest(selector) &&
+      !row.closest('nav,[role="navigation"],aside') && !row.querySelector('[role="columnheader"]') && value(row) &&
+      (!row.matches('[role=listitem]') || row.matches(selector) || /@|без темы|no subject/i.test(value(row)) ||
+        row.closest('main,[role=main],[class*="messages" i]')));
     const hasRecipient = row => row.outerHTML.toLowerCase().includes(mail.to.toLowerCase());
     const normalized = s => clean(s).replace(/[«»“”"]/g, '').toLowerCase();
     const candidates = rows.filter(row => {
@@ -55,7 +66,7 @@ function yandexMail(action, mail) {
       if (screen.includes(normalized(mail.subject)) || screen.includes(mail.to.toLowerCase())) return 'wait';
       const empty = /^(?:в (?:этой )?папке (?:черновики )?(?:пока )?нет писем|в черновиках (?:пока )?(?:пусто|нет писем)|(?:папка )?черновики пуст[аы]|нет черновиков|no drafts|this folder is empty)[!.]?$/i;
       const emptyFolder = document.body.innerText.split('\n').some(line => empty.test(normalized(line)));
-      const loaded = rows.some(row => row.matches('[data-mid],[data-message-id],[data-testid*="message"],[class*="MessageSnippet"],[class*="MessageListItem"],.js-message-snippet,a[href*="#drafts/"],a[href*="#compose/"]') ||
+      const loaded = rows.some(row => row.matches('[data-mid],[data-message-id],[data-testid*="message"],[class*="MessageSnippet"],[class*="MessageListItem"],.js-message-snippet,.ns-view-messages-item,[class*="MessageRow" i],a[href*="#drafts/"],a[href*="#compose/"]') ||
         row.querySelector('[role="cell"],[role="gridcell"]') || /@|без темы|no subject/i.test(value(row)));
       // В компактной вёрстке у строк может не быть стабильных классов.
       const listText = clean((document.querySelector('main,[role=main]') || document.body).innerText);
@@ -86,18 +97,19 @@ function yandexMail(action, mail) {
   if (!subject) return subjects.length ? 'multiple' : 'wait';
 
   // В одних версиях адрес и тема в шапке, а редактор и кнопки в соседней панели.
-  const field = '[name="to"],[aria-label="Кому" i],[aria-label="To" i],[data-placeholder="Кому"],[aria-label="Кому:"],[placeholder="Кому" i],[placeholder="To" i],.composeYabbles__input,[data-testid*="compose-field-to"],[data-testid="recipient-input"],[data-qa="to"],[class*="Recipients-To"]';
+  const field = '[name="to"],[aria-label="Кому письма"],[data-testid="compose-to"],[data-qa="compose-to"],[aria-label="Кому" i],[aria-label="To" i],[data-placeholder="Кому"],[aria-label="Кому:"],[placeholder="Кому" i],[placeholder="To" i],.composeYabbles__input,[data-testid*="compose-field-to"],[data-testid="recipient-input"],[data-qa="to"],[class*="Recipients-To"]';
   const editable = 'input:not([type=hidden]):not([type=file]),textarea,[contenteditable="true"],[contenteditable="plaintext-only"]';
   const recipientArea = '.composeYabbles,[class*="Yabble"],[data-testid*="recipient"],[data-testid*="compose-field-to"],[data-testid*="compose-field-cc"],[data-testid*="compose-field-bcc"],[class*="ComposeRecipients"],[name="to"],[name="cc"],[name="bcc"]';
   const root = subject.closest('.ComposePopup,.ComposeReact,.composeReact,[data-testid="compose"],[class*="ComposeWindow"],[role="dialog"]');
   let form, to, body;
   for (let scope = root || subject.parentElement; scope && scope !== document.body; scope = scope.parentElement) {
     const targets = shown(scope, field).flatMap(el => el.matches(editable) ? [el] : shown(el, editable));
-    to = targets.find(el => el !== subject && !el.closest('[name="cc"],[name="bcc"],[data-testid*="field-cc"],[data-testid*="field-bcc"]'));
+    to = targets.find(el => el !== subject && !el.disabled && !el.readOnly && !el.closest('[name="cc"],[name="bcc"],[data-testid*="field-cc"],[data-testid*="field-bcc"]'));
     if (!to) to = shown(scope, editable).find(el => el !== subject && el.closest('.composeYabbles,[data-testid="recipients"]'));
     if (!to && !scope.querySelector(recipientArea)) continue;
     const editors = shown(scope, 'textarea,[contenteditable="true"],[contenteditable="plaintext-only"]').filter(el =>
-      el !== subject && el !== to && !el.closest(recipientArea) && !el.closest('[role="search"]'));
+      el !== subject && el !== to && !el.closest(recipientArea) && !el.closest('[role="search"],[class*="ComposeToolbar" i]') &&
+      !el.parentElement.closest('[contenteditable=true],[contenteditable=plaintext-only]'));
     const preferred = editors.filter(el => el.matches('[name=text],[name=body],.cke_editable,[aria-multiline=true],[data-testid*="editor" i]') ||
       el.closest('[class*="wysiwyg" i],[class*="ComposeEditor"],[class*="ComposeBody"]'));
     body = only(preferred) || only(editors);
@@ -112,7 +124,7 @@ function yandexMail(action, mail) {
   const controls = new Set([...all(form, recipientArea), ...all(form,field), to].filter(Boolean));
   const addresses = new Set();
   for (const el of controls) {
-    if (body.contains(el)) continue;
+    if (body.contains(el) || el.closest('[data-testid="compose-from"]')) continue;
     for (const node of [el, ...all(el, '[title],[data-email],[data-address],[aria-label]')]) {
       const data = [node.value, node.innerText, node.title, node.dataset.email, node.dataset.address, node.getAttribute('aria-label')].join(' ');
       for (const addr of data.match(/[a-z0-9.!#$%&'*+/=?^_~\x60{|}-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi) || []) addresses.add(addr.toLowerCase());
@@ -137,30 +149,59 @@ function yandexMail(action, mail) {
   // Произвольный текст после "--" может оказаться чужим черновиком.
   const signature = body.querySelector('[data-signature]:not([data-signature=false]),[data-signature-id],[data-testid*="signature" i],.mail-signature,.mail-Signature,.compose-signature,.composeSignature,.signature,.yandex-signature');
   const standard = /(?:^|\s)(?:--\s*)?(?:отправлено (?:из|с помощью) (?:приложения )?яндекс[. ]?почт[аы](?: для (?:android|iphone|ios))?|sent from yandex[. ]?mail(?: for (?:android|iphone|ios))?)[.!]?$/i;
+  // Некоторые версии редактора рисуют подсказку отдельным узлом внутри contenteditable.
+  // Обычный введённый текст, даже совпадающий с подсказкой, оставляем нетронутым.
+  const hint = /^(?:кому|тема(?: письма)?|напишите(?: (?:текст|письмо|сообщение|что-нибудь|текст письма))?|введите текст письма|to|subject|write (?:a |your )?message)(?:[.:…]+)?$/i;
+  const hintSelector = '[class*="placeholder" i],[data-testid*="placeholder" i],[data-placeholder],[contenteditable=false],[aria-hidden=true]';
+  const fieldText = el => {
+    const original = value(el);
+    if (!original || !el.isContentEditable) return original;
+    const copy = el.cloneNode(true);
+    let removed = false;
+    for (const node of all(copy,hintSelector)) {
+      if (!hint.test(clean(node.textContent)) || node.querySelector('img,a,video,table')) continue;
+      node.remove();
+      removed = true;
+    }
+    if (!removed) return original;
+    copy.querySelectorAll('br,div,p').forEach(e=>e.append(' '));
+    return clean(copy.textContent);
+  };
   const bodyText = () => {
-    const text = value(body), suffix = value(signature);
+    const text = fieldText(body), suffix = value(signature);
     if (suffix && text.endsWith(suffix)) return clean(text.slice(0, -suffix.length).replace(/(?:^|\s)--\s*$/, ''));
     return clean(text.replace(standard, ''));
   };
+  // Сообщаем только категорию препятствия, без адресов и содержимого письма.
+  const occupied = () => {
+    if (fieldText(subject)) return 'subject-present';
+    if (fieldText(to) || addresses.size ||
+        shown(form,'[class~="Yabble"],[data-testid="recipient-chip"]').some(e=>!e.closest('[role=listbox]'))) return 'recipient-present';
+    if (bodyText() || all(body,'img,video,table,blockquote').some(e=>!signature?.contains(e))) return 'body-present';
+    if (/\.(?:pdf|docx?|xlsx?|zip|png|jpe?g)\b/i.test(files()) ||
+        all(form,'input[type=file]').some(e=>e.files?.length)) return 'files-present';
+    return to ? 'empty' : 'wait';
+  };
+  if (action === 'inspect') return occupied();
   if (action === 'address') {
     if (!to) return 'wait';
-    if (value(subject) || value(to) || addresses.size || bodyText() || /\.pdf\b/i.test(files())) return 'draft';
+    if (occupied() !== 'empty') return 'draft';
     set(to, mail.to);
     return 'entered';
   }
   if (addresses.size > 1 || (addresses.size && !addresses.has(mail.to))) return 'wrong-address';
   if (!addresses.has(mail.to)) return 'wait';
   if (action === 'subject') {
-    if (value(subject) || bodyText()) return 'draft';
+    if (fieldText(subject) || bodyText()) return 'draft';
     set(subject, mail.subject);
     return 'entered';
   }
-  if (value(subject) !== clean(mail.subject)) return 'wait';
+  if (fieldText(subject) !== clean(mail.subject)) return 'wait';
   if (action === 'body') {
     if (bodyText()) return 'draft';
     if (body.tagName === 'TEXTAREA' && body.value.trim()) {
       set(body,mail.text + '\n\n' + body.value);
-    } else if (signature || value(body)) {
+    } else if (signature || fieldText(body)) {
       const doc = body.ownerDocument;
       body.focus();
       const selection = doc.getSelection();

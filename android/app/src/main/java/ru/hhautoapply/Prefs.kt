@@ -27,7 +27,7 @@ object Prefs {
             Field("sj_reviews", "Проверок спорных названий по описанию за запуск (0–50, только экономичная модель)", FieldType.NUMBER, "12"),
         )),
         Section("Хабр Карьера — агент", listOf(
-            Field("habr_queries", "Что искать на Хабр Карьере — по одной вакансии на строку (по названию)", FieldType.MULTILINE, default = listOf(
+            Field("habr_queries", "Что искать на Хабр Карьере — по одной на строку или через запятую", FieldType.MULTILINE, default = listOf(
                 "data scientist", "ml engineer", "ml-инженер", "machine learning", "ai engineer", "nlp", "llm",
                 "ml-аналитик", "аналитик данных", "data analyst",
             ).joinToString("\n")),
@@ -46,7 +46,7 @@ object Prefs {
             Field("ods_tg_confirm", "Подтверждать подготовку каждого отклика", FieldType.BOOL, "false"),
         )),
         Section("LinkedIn-агент", listOf(
-            Field("linkedin_queries", "Запросы для LinkedIn — по одному на строку", FieldType.MULTILINE, default = listOf(
+            Field("linkedin_queries", "Запросы для LinkedIn — по одному на строку или через запятую", FieldType.MULTILINE, default = listOf(
                 "data scientist", "machine learning engineer", "ml engineer", "ai engineer", "nlp engineer",
                 "llm engineer", "applied scientist", "data analyst",
             ).joinToString("\n")),
@@ -90,7 +90,7 @@ object Prefs {
             Field("custom_price_out", "Цена за 1M выходных токенов, $ (для локальной — 0)", default = "0"),
         )),
         Section("Поиск", listOf(
-            Field("queries", "Запросы для hh — по одному на строку, простыми словами, в порядке важности", FieldType.MULTILINE, default = listOf(
+            Field("queries", "Запросы для hh — по одному на строку или через запятую, в порядке важности", FieldType.MULTILINE, default = listOf(
                 "data scientist",
                 "ml engineer",
                 "ml-инженер",
@@ -137,7 +137,7 @@ object Prefs {
             Field("remote_only", "Только удалёнка", FieldType.BOOL, "false"),
         )),
         Section("Источники (кроме hh)", listOf(
-            Field("ru_queries", "Запросы для российских площадок (Хабр, GetMatch, Trudvsem), по одному на строку", FieldType.MULTILINE,
+            Field("ru_queries", "Запросы для российских площадок (Хабр, GetMatch, Trudvsem), по одному на строку или через запятую", FieldType.MULTILINE,
                 default = listOf("data scientist", "machine learning", "ML-инженер", "ML engineer", "AI-инженер", "AI engineer", "NLP", "LLM", "аналитик данных", "ML-аналитик", "внедрение ИИ").joinToString("\n")),
             Field("intl_queries", "Запросы для зарубежных площадок (Himalayas, Hacker News, поиск LinkedIn и др.)", FieldType.MULTILINE,
                 default = listOf("machine learning", "data scientist", "ml engineer", "ai engineer", "nlp", "llm", "applied scientist", "data analyst").joinToString("\n")),
@@ -202,6 +202,8 @@ object Prefs {
     fun int(ctx: Context, key: String): Int = get(ctx, key).trim().toIntOrNull() ?: defaults[key]?.toIntOrNull() ?: 0
     fun list(ctx: Context, key: String, sep: Regex = Regex("[,\n]")): List<String> =
         get(ctx, key).split(sep).map { it.trim() }.filter { it.isNotEmpty() }
+
+    internal fun searchQueries(ctx: Context, key: String) = SearchQueries.parse(get(ctx, key))
 
     fun set(ctx: Context, key: String, value: String) = sp(ctx).edit().putString(key, value).apply()
 

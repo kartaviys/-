@@ -71,8 +71,8 @@ private fun firstLine(text: String) = text.lines().map { it.trim() }.firstOrNull
 object Sources {
     // ---------- сбор вакансий ----------
 
-    private fun ruQueries(ctx: Context) = Prefs.list(ctx, "ru_queries", Regex("\n"))
-    private fun intlQueries(ctx: Context) = Prefs.list(ctx, "intl_queries", Regex("\n"))
+    private fun ruQueries(ctx: Context) = Prefs.searchQueries(ctx, "ru_queries")
+    private fun intlQueries(ctx: Context) = Prefs.searchQueries(ctx, "intl_queries")
 
     private fun habr(ctx: Context, net: Net): List<JobPost> = ruQueries(ctx).flatMap { q ->
         net.json("https://career.habr.com/api/frontend/vacancies?q=${enc(q)}&sort=date&per_page=50")

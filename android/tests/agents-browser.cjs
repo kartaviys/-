@@ -14,6 +14,10 @@ const agent = fs.readFileSync(path.join(__dirname,'../app/src/main/assets/agent.
     const stage=()=>page.evaluate(()=>__ag.geekStage());
     const snapshot=()=>page.evaluate(()=>JSON.parse(__ag.geekSnapshot()));
     const target=id=>page.evaluate(id=>__ag.geekTarget(id),id);
+    await open('https://geekjob.ru/vacancies?qs=test','<h1>414 Request-URI Too Large</h1><hr>nginx');
+    assert.equal(await page.evaluate(()=>__ag.searchTooLong()),true);
+    await open('https://geekjob.ru/vacancies?qs=ml','<h1>414 вакансий</h1>');
+    assert.equal(await page.evaluate(()=>__ag.searchTooLong()),false);
     await open(geek,'<nav><input type="search"><button>Найти</button></nav><main><h1>Аналитик</h1>'+
       '<button>Откликнуться</button></main><aside><button>Откликнуться</button><h2>Вы откликнулись</h2></aside>');
     assert.equal(await stage(),'page');

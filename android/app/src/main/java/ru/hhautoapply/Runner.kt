@@ -45,7 +45,7 @@ class Runner(private val ctx: Context, private val dryRun: Boolean, private val 
         val hhOn = hhEnabled
         if (hhEnabled) DailyLog.event(ctx, "hh API", "Поиск, пробный режим $dryRun")
         if (!hhSourceOn) log("hh.ru выключен в «Источниках».")
-        for (q in if (hhOn) Prefs.list(ctx, "queries", Regex("\n")) else emptyList()) {
+        for (q in if (hhOn) Prefs.searchQueries(ctx, "queries") else emptyList()) {
             for (page in 0 until 3) {
                 val res = hh.search(q, page)
                 val items = res.optJSONArray("items") ?: break

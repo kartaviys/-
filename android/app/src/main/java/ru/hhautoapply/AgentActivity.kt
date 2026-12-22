@@ -83,7 +83,11 @@ class AgentActivity : ComponentActivity() {
         queriesField = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             minLines = 3; maxLines = if (target == "ods_tg") 8 else 6
-            setText(site?.let { Sites.queries(this@AgentActivity, it).joinToString("\n") } ?: Prefs.get(this@AgentActivity, queriesKey))
+            setText(when {
+                isTg -> Prefs.get(this@AgentActivity, queriesKey)
+                else -> (site?.let { Sites.queries(this@AgentActivity, it) }
+                    ?: Prefs.searchQueries(this@AgentActivity, queriesKey)).joinToString("\n")
+            })
             textSize = 14f
         }
         startBtn = button("Старт") { toggle() }
@@ -113,7 +117,7 @@ class AgentActivity : ComponentActivity() {
                 queriesBox.addView(sendOds)
                 queriesBox.addView(queriesField)
             } else {
-                queriesBox.addView(label("Что искать на $agentName — по одной вакансии на строку (ищется по названию):", 12f))
+                queriesBox.addView(label("Что искать на $agentName — разделяйте должности запятыми, точкой с запятой или новой строкой.", 12f))
                 queriesBox.addView(queriesField)
             }
             if (s0 != null && !s0.verified) queriesBox.addView(label("⚠️ Формат этого сайта не проверен заранее: если агент не найдёт ссылки на вакансии по шаблону, их выберет нейросеть.", 11f))
@@ -208,7 +212,7 @@ class AgentActivity : ComponentActivity() {
         limitField.text.toString().trim().toIntOrNull()?.let { Prefs.set(this, limitKey, it.toString()) }
         if (site?.noQuery == true) return
         if (isTg) { queriesField.text.toString().trim().takeIf { it.isNotEmpty() }?.let { Prefs.set(this, queriesKey, it) }; return } // шаблон — как есть, с пустыми строками
-        val q = queriesField.text.toString().lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val q = SearchQueries.parse(queriesField.text.toString())
         if (q.isNotEmpty()) Prefs.set(this, queriesKey, q.joinToString("\n"))
     }
 
@@ -237,6 +241,14 @@ class AgentActivity : ComponentActivity() {
     }
 
     private fun start() {
+        if (!single && !isTg && target != "ods_scan" && site?.noQuery != true) {
+            val jobs = SearchQueries.parse(queriesField.text.toString())
+            if (jobs.isEmpty()) {
+                Toast.makeText(this, "Укажите хотя бы одну должность", Toast.LENGTH_SHORT).show()
+                return
+            }
+            queriesField.setText(jobs.joinToString("\n"))
+        }
         saveFields()
         if (!single) RunLog.clear(this)
         val source = if (isTg) {

@@ -569,6 +569,11 @@ window.__ag = (function () {
         text('#jobDescriptionText, .simple-job-description-html'));
       return '{}';
     },
+    searchTooLong() {
+      const error = /^(?:error\s+)?414\s+(?:request[- ](?:uri|url|target)|uri)\s+too\s+(?:large|long)(?:\s|$)/i;
+      return [document.title, ...[...document.querySelectorAll('h1,[role=heading]')].filter(vis).map(e=>e.innerText)]
+        .some(text=>error.test(clean(text)));
+    },
     siteLinks(pattern) {
       const re = new RegExp(pattern, 'i');
       const out = [], seen = new Set();

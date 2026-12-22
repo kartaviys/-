@@ -10,7 +10,7 @@ internal class SuperJobPage {
     @Volatile private var failure: Pair<String, Int>? = null
     fun starting() { failure = null }
     fun response(main: Boolean, url: String, code: Int) {
-        if (main && (code == 404 || code == 410)) failure = url.substringBefore('#') to code
+        if (main && (code == 404 || code == 410 || code == 414)) failure = url.substringBefore('#') to code
     }
     fun code(url: String): Int? = failure?.takeIf { it.first == url.substringBefore('#') }?.second
 

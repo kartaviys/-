@@ -217,7 +217,8 @@ object AgentEngine {
         }
         this.target.value = if (single) "single" else target
         val logKey = this.target.value.takeIf { it.matches(Regex("[a-z_]{1,32}")) } ?: "agent"
-        DailyLog.event(ctx, logKey, "Старт агента")
+        val version = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty()
+        DailyLog.event(ctx, logKey, "Старт агента · $version")
         try {
             val llm by lazy { Llm(ctx) { RunLog.add(ctx, it) } }
             val w = ensureWeb(ctx)
@@ -315,18 +316,35 @@ object AgentEngine {
         }
         val handled = mutableSetOf<String>()
         val queries = if (def.noQuery) listOf("") else Sites.queries(ctx, def)
-        queries@ for (query in queries) {
+        var tooLong = 0
+        var cards = 0
+        var filtered = 0
+        var rejectedByDescription = 0
+        fun logSearch(message: String) {
+            if (sj || def.key == "geekjob") DailyLog.event(ctx, def.key, message)
+        }
+        queries@ for ((index, query) in queries.withIndex()) {
+            if (capReached()) break
+            logSearch("Запрос ${index+1}/${queries.size} · длина ${query.length}")
             val pageSeen = mutableSetOf<String>()
             for (page in 0 until maxPages) {
                 coroutineContext.ensureActive()
                 if (capReached()) break@queries
-                val links = a.siteSearch(def, query, page, llm)
+                val links = try { a.siteSearch(def, query, page, llm) }
+                catch (e: SearchTooLong) {
+                    tooLong++
+                    val reason = if (e.httpError) "сайт вернул HTTP 414" else "адрес длиннее 2000 байт"
+                    val note = "Запрос №${index+1} пропущен · $reason"
+                    logSearch(note)
+                    RunLog.add(ctx, "${def.name} · $note")
+                    continue@queries
+                }
                 if (links == null) {
-                    logSj("Поиск прерван · не удалось загрузить страницу или завершить проверку")
+                    logSearch("Поиск прерван · не удалось загрузить страницу или завершить проверку")
                     break@queries
                 }
                 if (links.isEmpty()) {
-                    logSj("Страница ${page+1} · ссылки на вакансии не найдены")
+                    logSearch("Страница ${page+1} · ссылки на вакансии не найдены")
                     if (page == 0) RunLog.add(ctx, "${def.name}: нет карточек по запросу «$query». Проверьте вход и фильтры.")
                     break
                 }
@@ -335,14 +353,16 @@ object AgentEngine {
                     db.markAppliedElsewhere("${def.key}:${it.id}", it.title, it.url, def.key)
                 }
                 val unique = links.filter { !it.applied && handled.add(it.id) }
+                cards += links.size
                 val unseen = unique.filter { !db.seenOnSite(def.key, it.id) }
                 val fresh = unseen.filter {
                     db.passes("${def.key}:${it.id}", it.title, it.url, def.key,
                         filter.reject(it.id, it.title, query.isNotBlank() && titleMatches(it.title, query), listing = true))
                 }.sortedBy { filter.borderline(it.id) }
-                if (sj) {
+                filtered += unseen.size - fresh.size
+                if (sj || def.key == "geekjob") {
                     val prev = links.count { it.applied }
-                    logSj("Стр. ${page+1} · всего ${links.size} · откликались $prev · повторы ${links.size-prev-unique.size} · в истории ${unique.size-unseen.size} · фильтр названия ${unseen.size-fresh.size} · новых ${fresh.size}")
+                    logSearch("Стр. ${page+1} · всего ${links.size} · откликались $prev · повторы ${links.size-prev-unique.size} · в истории ${unique.size-unseen.size} · фильтр названия ${unseen.size-fresh.size} · новых ${fresh.size}")
                 }
                 Timing.listing(ctx, def.key, unseen.map { it.id to (it in fresh) })
                 RunLog.add(ctx, "${def.name} ${if (query.isBlank()) "лента" else "«$query»"}, стр. ${page + 1}: вакансий ${links.size}, новых подходящих ${fresh.size}")
@@ -379,12 +399,17 @@ object AgentEngine {
                     if (alreadyApplied) { db.markAppliedElsewhere(id, title, v.url, def.key); continue }
                     val rejected = if (!sj && !def.strict && v.title.isBlank()) Text.titleRejection(title, emptyList(), exclude)
                         else filter.reject(v.id, title, query.isNotBlank() && titleMatches(title, query))
-                    if (!db.passes(id, title, v.url, def.key, rejected)) continue
+                    if (!db.passes(id, title, v.url, def.key, rejected)) { filtered++; continue }
                     val borderline = filter.borderline(v.id)
                     if (borderline) logSj("#${v.id} · проверяю спорное название по описанию")
-                    if (Text.isCvHeavy(desc)) { db.record(id, title, company, v.url, "", "", "skipped", def.key, error = "computer vision"); continue }
+                    if (Text.isCvHeavy(desc)) {
+                        rejectedByDescription++
+                        db.record(id, title, company, v.url, "", "", "skipped", def.key, error = "computer vision")
+                        continue
+                    }
                     if (!fits(ctx, llm, db, id, title, company, v.url, desc, def.key, borderline)) {
-                        logSj("#${v.id} · не прошла проверку соответствия")
+                        rejectedByDescription++
+                        logSearch("#${v.id} · не прошла проверку соответствия")
                         continue
                     }
                     val lang = Text.detectLanguage("$title $desc").also { resumeLang = it }
@@ -426,9 +451,13 @@ object AgentEngine {
                 }
             }
         }
-        val summary = if (sj) "SuperJob · попыток $attempts · подтверждено откликов $done."
-            else "Агент ${def.name} закончил: откликов $done."
-        logSj(summary)
+        val summary = buildString {
+            append("${def.name} · попыток $attempts · подтверждено $done.")
+            if (tooLong > 0) append(" Слишком длинных запросов — $tooLong.")
+            if (cards == 0) append(" Карточки вакансий не найдены.")
+            if (filtered + rejectedByDescription > 0) append(" Отсев по названию — $filtered, по описанию — $rejectedByDescription.")
+        }
+        logSearch(summary)
         RunLog.add(ctx, summary)
         status.value = "$summary Подробности — в «Журнале»."
         summary
@@ -466,7 +495,7 @@ object AgentEngine {
             return false
         }
         if (!a.habrEnsureLogin()) { RunLog.add(ctx, "Хабр: вход не выполнен"); return "Хабр: вход не выполнен" }
-        queries@ for (query in Prefs.list(ctx, "habr_queries", Regex("\n"))) {
+        queries@ for (query in Prefs.searchQueries(ctx, "habr_queries")) {
             var page = 0
             while (page < maxPages) {
                 coroutineContext.ensureActive()
@@ -664,7 +693,7 @@ object AgentEngine {
             applyAll(list, "рекомендации, стр. ${page + 1}")
         }
         // 2. Ваши запросы (поиск только Easy Apply), все страницы
-        queries@ for (query in Prefs.list(ctx, "linkedin_queries", Regex("\n"))) {
+        queries@ for (query in Prefs.searchQueries(ctx, "linkedin_queries")) {
             val pageSeen = mutableSetOf<String>()
             for (page in 0 until maxPages) {
                 coroutineContext.ensureActive()
@@ -804,7 +833,7 @@ object AgentEngine {
                 // Рекомендации hh под каждое резюме («Вакансии для вас»), затем каждый запрос.
                 // Идём по кругу: $batch вакансий из рекомендаций → $batch по первому запросу → … → снова рекомендации, следующие $batch.
                 val streams = Prefs.list(ctx, "hh_resume_hashes").map { hash -> Stream("рекомендации", true) { p -> a.hhRecommendedPage(hash, p) } } +
-                    Prefs.list(ctx, "queries", Regex("\n")).map { q -> Stream("«$q»", false) { p -> a.hhSearchPage(q, p) } } // hh уже нашёл запрос в названии
+                    Prefs.searchQueries(ctx, "queries").map { q -> Stream("«$q»", false) { p -> a.hhSearchPage(q, p) } } // hh уже нашёл запрос в названии
                 rounds@ while (!aborted && streams.any { !it.finished || it.buf.isNotEmpty() }) {
                     searchIndex = 0
                     for (s in streams) {

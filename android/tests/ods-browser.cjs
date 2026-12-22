@@ -100,6 +100,47 @@ const agent = asset('agent.js'), mail = asset('yandex-mail.js');
       assert.equal(await step('address'),'draft');
       assert.equal(await p.locator('.composeWysiwyg').innerHTML(),html);
     }
+    const yandex='https://mail.yandex.ru/';
+    const emptyEditor='<div class="ComposeReact"><div class="composeYabbles">'+
+      '<div aria-label="Кому" contenteditable="true"><span class="Placeholder">Кому</span></div></div>'+
+      '<div class="ComposeSubject"><input name="subject" placeholder="Тема"><input aria-hidden="true" name="subject"></div>'+
+      '<div class="ComposeEditor"><div contenteditable="true"><span contenteditable="false" class="placeholder">Напишите письмо…</span><br></div></div>'+
+      '<button>Отправить</button><div role="status">Черновик сохранён</div></div>';
+    await open(yandex,emptyEditor);
+    assert.equal(await step('inbox'),'draft');
+    assert.equal(await step('inspect'),'empty');
+    assert.equal(await step('address'),'entered');
+    assert.equal(await step('subject'),'entered');
+    assert.equal(await step('body'),'filled');
+    assert.equal(await step('check'),'ready');
+    assert.equal(await step('saveDraft'),'saved');
+    assert.equal(await step('verifyDraft'),'verified-text');
+    for (const [extra,state] of [
+      ['<input name="bcc" type="hidden" value="other@example.org">','recipient-present'],
+      ['<span class="Yabble">Other HR</span>','recipient-present'],
+      ['<div class="Attachments">test.docx</div>','files-present']
+    ]) {
+      await open(yandex,form.replace('<button>',extra+'<button>'));
+      assert.equal(await step('inspect'),state);
+      assert.equal(await step('address'),'draft');
+      assert.equal(await p.locator('.composeYabbles__input').inputValue(),'');
+    }
+    await open(yandex,form+form);
+    assert.equal(await step('inspect'),'multiple');
+    assert.equal(await step('address'),'multiple');
+    for (const contents of ['Напишите письмо…','<span class="placeholder">Напишите письмо…</span>Моя запись',
+      '<img alt="Фото">','<blockquote>Цитата</blockquote>']) {
+      await open(yandex,form);
+      await p.locator('.composeWysiwyg').evaluate((el,v)=>el.innerHTML=v,contents);
+      assert.equal(await step('inspect'),'body-present');
+      assert.equal(await step('address'),'draft');
+      assert.equal(await p.locator('.composeWysiwyg').innerHTML(),contents);
+    }
+    await open('about:blank','');
+    await open(yandex+'#drafts','<main><div role="listitem">other@example.org (Без темы)</div></main>');
+    assert.equal(await step('openDraft'),'missing');
+    await p.evaluate(()=>document.body.innerHTML='<main><div role="listitem">hr@example.org ML</div></main>');
+    assert.equal(await step('openDraft'),'opened');
     await open('https://mail.yandex.ru.fake.test/',form);
     assert.equal(await step('fill'),'login');
     await open('https://mail.yandex.ru/','<button>Написать</button>');

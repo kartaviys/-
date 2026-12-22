@@ -1215,9 +1215,16 @@ class BrowserAgent(
     /** Страница выдачи сайта → ссылки на вакансии. Шаблон не сработал — ссылки выбирает нейросеть. null — не открылась. */
     suspend fun siteSearch(def: SiteDef, query: String, page: Int, llm: Llm): List<SiteLink>? {
         status("${def.name}: ${if (query.isBlank()) "лента вакансий" else "ищу «${query.take(40)}»"}, стр. ${page + 1}")
-        if (!open(def.search(query, page))) return null
+        val url = def.search(query, page)
+        if (SearchQueries.tooLong(url)) throw SearchTooLong(false)
+        suspend fun openSearch(): Boolean {
+            if (!open(url)) return false
+            if (sjPage.code(currentUrl()) == 414 || call("window.__ag.searchTooLong()") == "true") throw SearchTooLong(true)
+            return true
+        }
+        if (!openSearch()) return null
         if (def.key == "superjob" && sjState() == "auth") {
-            if (!employerLogin("") || !open(def.search(query, page)) || sjState() == "auth") return null
+            if (!employerLogin("") || !openSearch() || sjState() == "auth") return null
         }
         repeat(4) { call("window.__ag.scroll('down')"); delay(1000) }
         val arr = try { JSONArray(call("window.__ag.siteLinks(${q(def.link.pattern)})")) } catch (_: Exception) { JSONArray() }
@@ -1225,7 +1232,7 @@ class BrowserAgent(
             val url = it.optString("url")
             SiteLink(it.optString("id").ifBlank { idOf(url) }, url, it.optString("title"), it.optBoolean("applied"))
         }
-        if (def.key == "superjob" || def.strict) return found.filter { it.id.isNotBlank() && def.accepts(it.url, it.id) }
+        if (def.key == "superjob" || def.key == "geekjob" || def.strict) return found.filter { it.id.isNotBlank() && def.accepts(it.url, it.id) }
         if (found.isNotEmpty()) return found
         return pickLinksWithLlm(llm, def)
     }

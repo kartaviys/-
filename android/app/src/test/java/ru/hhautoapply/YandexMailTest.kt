@@ -10,6 +10,8 @@ import ru.hhautoapply.YandexMail.Result
 class YandexMailTest {
     private class Fake : YandexMail.Page {
         val steps = mutableListOf<String>()
+        var existing = false
+        var contents = "empty"
         var missing = false
         var saved = "saved"
         var lostSaves = 0
@@ -47,10 +49,12 @@ class YandexMailTest {
             canSend = canSend || data.getBoolean("sendNow")
             steps.add(action)
             return when (action) {
-                "inbox" -> "opened"
+                "inbox" -> if (existing) "draft" else "opened"
+                "inspect" -> contents
+                "check" -> if (existing && "body" !in steps) "wait" else "ready"
                 "address", "subject" -> "entered"
                 "body" -> { missing = false; "filled" }
-                "check", "ready", "editor" -> "ready"
+                "ready", "editor" -> "ready"
                 "attach" -> "uploading"
                 "saveDraft" -> "autosave"
                 "saved" -> {
@@ -76,6 +80,30 @@ class YandexMailTest {
                 true
             }
         }
+    }
+
+    @Test fun alreadyOpenEmptyEditorIsFilledAndVerifiedWithoutSending() {
+        val page = Fake().apply { existing = true }
+        assertEquals(Result.DRAFT, page.run(send = true))
+        assertTrue("body" in page.steps)
+        assertFalse("send" in page.steps)
+        assertEquals("verifyDraft",page.steps.last())
+    }
+
+    @Test fun occupiedEditorIsLeftUntouched() {
+        for (reason in listOf("multiple", "subject-present", "recipient-present", "body-present", "files-present")) {
+            val page = Fake().apply { existing = true; contents = reason }
+            assertEquals(Result.UNAVAILABLE, page.run(send = true))
+            assertFalse(page.steps.any { it in listOf("address","subject","body","attach","send") })
+        }
+    }
+
+    @Test fun manualCreateAfterUnreadableListUsesExistingReservation() {
+        val page = Fake().apply { matching = "wait"; choice = Choice.CREATE; existing = true }
+        assertEquals(Result.UNCONFIRMED, page.run(pending = true, send = true))
+        assertEquals(1, page.steps.count { it == "body" })
+        assertFalse("send" in page.steps)
+        assertEquals(0, page.reserved)
     }
 
     @Test fun missingLegacyDraftIsRebuiltAutomaticallyButNeverSent() {
